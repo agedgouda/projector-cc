@@ -13,7 +13,7 @@ use golf_core::{self as golf, Outcome, Phase, Shot, Sim, StepEvent};
 use macroquad::prelude::*;
 
 /// Drag distance (in world units) that gives full power.
-const MAX_DRAG: f32 = 160.0;
+const MAX_DRAG: f32 = 220.0;
 /// Drags shorter than this (world units) are ignored, so a tap doesn't shoot.
 const MIN_DRAG: f32 = 4.0;
 /// Upper bound on physics steps per frame, so a long frame can't stall.
@@ -127,7 +127,10 @@ fn drag_to_shot(start: P, end: P, scale: f32) -> Option<(Shot, f32)> {
     if len < MIN_DRAG {
         return None;
     }
-    let frac = (len / MAX_DRAG).min(1.0);
+    // Like stretching a band: each extra bit of pull adds less power than the
+    // last, so the aim line grows quickly at first and stiffens toward full.
+    let t = (len / MAX_DRAG).min(1.0);
+    let frac = 1.0 - (1.0 - t) * (1.0 - t);
     let steps = golf::ANGLE_STEPS as f32;
     let angle = ((dy.atan2(dx) / std::f32::consts::TAU * steps).round() as i32)
         .rem_euclid(golf::ANGLE_STEPS as i32) as u16;
@@ -513,10 +516,10 @@ mod tests {
     #[test]
     fn drag_maps_to_quantized_shot() {
         // Drag straight down: ball goes straight up (angle 3/4 turn).
-        let (shot, frac) = drag_to_shot((0.0, 0.0), (0.0, 80.0), 1.0).unwrap();
+        let (shot, frac) = drag_to_shot((0.0, 0.0), (0.0, MAX_DRAG / 2.0), 1.0).unwrap();
         assert_eq!(shot.angle, 3 * golf::ANGLE_STEPS / 4);
-        assert_eq!(frac, 0.5);
-        assert_eq!(shot.power, 180); // sqrt(0.5) * 256 - 1
+        assert_eq!(frac, 0.75); // half the pull gives three quarters
+        assert_eq!(shot.power, 221); // sqrt(0.75) * 256 - 1
 
         // Drag left past full power: ball goes right (angle 0), power clamps.
         let (shot, _) = drag_to_shot((0.0, 0.0), (-500.0, 0.0), 1.0).unwrap();
@@ -524,15 +527,31 @@ mod tests {
     }
 
     #[test]
-    fn roll_distance_follows_drag_length() {
-        // On open ground, half the drag should roll about half as far.
-        let roll = |frac: f32| {
-            let (shot, _) = drag_to_shot((0.0, 0.0), (0.0, frac * MAX_DRAG), 1.0).unwrap();
+    fn pulling_gets_harder_the_further_you_go() {
+        let frac = |d: f32| drag_to_shot((0.0, 0.0), (0.0, d), 1.0).unwrap().1;
+        let mut last_gain = f32::MAX;
+        for i in 1..10 {
+            let d = MAX_DRAG * i as f32 / 10.0;
+            let gain = frac(d + 10.0) - frac(d);
+            assert!(gain > 0.0 && gain < last_gain, "at {d}: {gain}");
+            last_gain = gain;
+        }
+        assert_eq!(frac(MAX_DRAG), 1.0);
+    }
+
+    #[test]
+    fn roll_distance_follows_the_aim_line() {
+        // On open ground, roll distance is proportional to the drag fraction
+        // (the aim line's length), so the line shows how far the ball goes.
+        let roll = |d: f32| {
+            let (shot, frac) = drag_to_shot((0.0, 0.0), (0.0, d), 1.0).unwrap();
             let v = shot.velocity().len();
-            v * v / (2.0 * golf::FRICTION)
+            (v * v / (2.0 * golf::FRICTION), frac as f64)
         };
-        let ratio = roll(0.25) / roll(0.5);
-        assert!((ratio - 0.5).abs() < 0.02, "ratio {ratio}");
+        let (a, fa) = roll(30.0);
+        let (b, fb) = roll(90.0);
+        let ratio = (a / b) / (fa / fb);
+        assert!((ratio - 1.0).abs() < 0.03, "ratio {ratio}");
     }
 
     #[test]
