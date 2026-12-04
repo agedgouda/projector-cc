@@ -1,0 +1,74 @@
+# On every push to master: test, build the server and the browser game, and
+# send the build to the server over SSH. The server never compiles anything.
+#
+# Secrets (repo > Settings > Secrets and variables > Actions), see deploy/README.md:
+#   DEPLOY_HOST         server address
+#   DEPLOY_SSH_KEY      private half of the deploy-only SSH key
+#   DEPLOY_KNOWN_HOSTS  the server's host key line, so the connection can't
+#                       be intercepted
+name: Deploy
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# One deploy at a time, in push order.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04 # same Ubuntu as the server
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Tools
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          sudo apt-get update -q
+          sudo apt-get install -y -q brotli
+
+      # The physics and the server; the client's own tests need a desktop.
+      - name: Test
+        run: cargo test --locked -p golf-core -p golf-server
+
+      - name: Build
+        run: |
+          cargo build --release --locked -p golf-server
+          ./scripts/build-web.sh
+          rm -rf release && mkdir release
+          cp target/release/golf-server deploy/run.sh release/
+          cp -r dist release/dist
+          tar -C release -czf release.tar.gz .
+
+      - name: Send to server
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The key can only run deploy/receive.sh on the server, which reads
+          # this archive, swaps it in and checks the game is up.
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "forge@$HOST" < release.tar.gz
+          rm -f ~/.ssh/deploy_key
