@@ -1,0 +1,8 @@
+[package]
+name = "golf-client"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+golf-core = { version = "0.1.0", path = "../golf-core" }
+macroquad = "0.4.16"

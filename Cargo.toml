@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "golf-core",
+    "golf-client",
+    "golf-server",
+]
+
+# Small, fast-loading WASM for mobile. Used by scripts/build-web.sh.
+# Optimization level doesn't change float results (no fast-math in Rust).
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

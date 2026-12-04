@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#291c14">
+<title>Minigolf</title>
+<!-- Start the game download now; the photo below downloads in parallel. -->
+<link rel="preload" href="golf-client.wasm" as="fetch" type="application/wasm" crossorigin>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #291c14;
+    overscroll-behavior: none;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    display: block;
+    /* Drags aim the ball; don't let the browser scroll, zoom or select. */
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    outline: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<script src="mq_js_bundle.js"></script>
+<script>
+  // The course photo is decoded by the browser, then copied into the game when
+  // it asks (see golf-client/src/course.rs), so the WASM needs no image decoder.
+  (async () => {
+    const blob = await (await fetch("hole.webp")).blob();
+    const img = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    let pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+    miniquad_add_plugin({
+      name: "hole_photo",
+      version: 1,
+      register_plugin: (importObject) => {
+        importObject.env.hole_photo_width = () => img.width;
+        importObject.env.hole_photo_height = () => img.height;
+        importObject.env.hole_photo_read = (ptr) => {
+          new Uint8Array(wasm_memory.buffer, ptr, pixels.length).set(pixels);
+          pixels = null; // the game has its own copy now
+        };
+      },
+    });
+    load("golf-client.wasm");
+  })();
+</script>
+</body>
+</html>

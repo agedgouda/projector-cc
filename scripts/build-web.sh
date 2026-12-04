@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Build the browser game into dist/: index.html, the JS loader and the WASM,
+# plus precompressed .br/.gz copies for the server to send as-is.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo build -p golf-client --profile web --target wasm32-unknown-unknown
+
+# Take the JS loader from the exact macroquad version in Cargo.lock, so the
+# JS and the WASM always match.
+mq_dir=$(cargo metadata --format-version 1 --locked |
+  python3 -c 'import json,sys,os; m=json.load(sys.stdin); print(next(os.path.dirname(p["manifest_path"]) for p in m["packages"] if p["name"]=="macroquad"))')
+
+rm -rf dist
+mkdir -p dist
+cp golf-client/web/index.html dist/
+cp "$mq_dir/js/mq_js_bundle.js" dist/
+cp target/wasm32-unknown-unknown/web/golf-client.wasm dist/
+# The course photo is already compressed; it is not brotli'd below.
+cp golf-client/assets/hole.webp dist/
+# Link-preview picture for the server's challenge pages.
+cp golf-client/assets/og.png dist/
+
+for f in dist/*.wasm dist/*.js dist/*.html; do
+  brotli -f -q 11 -o "$f.br" "$f"
+  gzip -f -9 -k "$f"
+done
+
+echo
+echo "dist/ (raw / brotli):"
+for f in dist/index.html dist/mq_js_bundle.js dist/golf-client.wasm; do
+  printf '  %-22s %8d / %7d bytes\n' "${f#dist/}" "$(wc -c <"$f")" "$(wc -c <"$f.br")"
+done
+printf '  %-22s %8d bytes (WebP)\n' hole.webp "$(wc -c <dist/hole.webp)"
+printf '  %-22s %8d bytes (link previews only)\n' og.png "$(wc -c <dist/og.png)"

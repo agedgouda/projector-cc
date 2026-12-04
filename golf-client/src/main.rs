@@ -1,0 +1,518 @@
+//! Native/WASM game client: draws the hole, turns drag gestures into shots and
+//! animates the ball with golf-core's fixed-step `Sim`.
+//!
+//! Float math here (atan2, scaling, drawing) does not need to be deterministic:
+//! a shot is quantized to integers before it reaches the simulation, and those
+//! integers are what gets recorded and replayed by the server.
+
+mod course;
+
+use course::{Course, WALL_THICKNESS};
+use golf_core::{self as golf, Outcome, Phase, Shot, Sim, StepEvent};
+use macroquad::prelude::*;
+
+/// Drag distance (in world units) that gives full power.
+const MAX_DRAG: f32 = 160.0;
+/// Drags shorter than this (world units) are ignored, so a tap doesn't shoot.
+const MIN_DRAG: f32 = 4.0;
+/// Upper bound on physics steps per frame, so a long frame can't stall.
+const MAX_STEPS_PER_FRAME: u32 = 32;
+/// Pause after the round ends before the result screen, so the drop is seen.
+const RESULT_DELAY: f64 = 0.6;
+
+const SCREEN_MARGIN: f32 = 12.0;
+const HUD_HEIGHT: f32 = 44.0;
+const CLUB_NAME: &str = "Projector Country Club";
+
+/// Fills any part of the screen the photo doesn't reach.
+const BG: Color = Color::new(0.16, 0.11, 0.08, 1.0);
+/// The HUD sits on a dark band over the photo.
+const HUD_BAND: Color = Color::new(0.0, 0.0, 0.0, 0.45);
+const HUD_TEXT: Color = WHITE;
+const HUD_DIM: Color = Color::new(1.0, 1.0, 1.0, 0.82);
+const SHADOW: Color = Color::new(0.0, 0.0, 0.0, 0.28);
+/// The red of the photo's flag.
+const FLAG: Color = Color::new(0.84, 0.25, 0.22, 1.0);
+const OVERLAY: Color = Color::new(0.06, 0.12, 0.09, 0.78);
+const DIM_TEXT: Color = Color::new(1.0, 1.0, 1.0, 0.75);
+
+fn window_conf() -> Conf {
+    Conf {
+        window_title: "Minigolf".to_owned(),
+        window_width: 450,
+        window_height: 900,
+        high_dpi: true,
+        sample_count: 4,
+        ..Default::default()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared drawing helpers
+
+type P = (f32, f32);
+
+fn pt(v: golf::Vec2) -> P {
+    (v.x as f32, v.y as f32)
+}
+
+fn bounds(hole: &golf::Hole) -> (P, P) {
+    let mut min = (f32::MAX, f32::MAX);
+    let mut max = (f32::MIN, f32::MIN);
+    for &v in hole.outline {
+        let p = pt(v);
+        min = (min.0.min(p.0), min.1.min(p.1));
+        max = (max.0.max(p.0), max.1.max(p.1));
+    }
+    let t = WALL_THICKNESS;
+    ((min.0 - t, min.1 - t), (max.0 + t, max.1 + t))
+}
+
+// ---------------------------------------------------------------------------
+// View
+
+/// Maps world coordinates to screen pixels, fitting the course to the window.
+struct View {
+    scale: f32,
+    origin: P,
+    min: P,
+    /// Text scale, so the HUD reads well on both phones and desktops.
+    ui: f32,
+}
+
+impl View {
+    fn fit(hole: &golf::Hole) -> Self {
+        let (min, max) = bounds(hole);
+        let (w, h) = (max.0 - min.0, max.1 - min.1);
+        let ui = (screen_width().min(screen_height() * 0.6) / 450.0).clamp(0.8, 2.0);
+        let hud = HUD_HEIGHT * ui;
+        let avail_w = screen_width() - 2.0 * SCREEN_MARGIN;
+        let avail_h = screen_height() - 2.0 * SCREEN_MARGIN - hud;
+        let scale = (avail_w / w).min(avail_h / h);
+        let origin = (
+            (screen_width() - w * scale) / 2.0,
+            hud + SCREEN_MARGIN + (avail_h - h * scale) / 2.0,
+        );
+        Self {
+            scale,
+            origin,
+            min,
+            ui,
+        }
+    }
+
+    fn at(&self, p: P) -> macroquad::math::Vec2 {
+        vec2(
+            self.origin.0 + (p.0 - self.min.0) * self.scale,
+            self.origin.1 + (p.1 - self.min.1) * self.scale,
+        )
+    }
+
+    fn world(&self, v: golf::Vec2) -> macroquad::math::Vec2 {
+        self.at(pt(v))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Input
+
+/// Pull-back aiming: the ball goes opposite to the drag. Returns the quantized
+/// shot and the drag fraction (0..1, about the fraction of max roll distance),
+/// or `None` for a drag too short to count.
+fn drag_to_shot(start: P, end: P, scale: f32) -> Option<(Shot, f32)> {
+    let dx = (start.0 - end.0) / scale;
+    let dy = (start.1 - end.1) / scale;
+    let len = dx.hypot(dy);
+    if len < MIN_DRAG {
+        return None;
+    }
+    let frac = (len / MAX_DRAG).min(1.0);
+    let steps = golf::ANGLE_STEPS as f32;
+    let angle = ((dy.atan2(dx) / std::f32::consts::TAU * steps).round() as i32)
+        .rem_euclid(golf::ANGLE_STEPS as i32) as u16;
+    // Roll distance grows with speed squared, so take the square root: drag
+    // length then maps to roll distance, and short putts get fine control.
+    // Speed is (power + 1) / 256 of max in golf-core.
+    let power = (frac.sqrt() * 256.0 - 1.0).round().clamp(0.0, 255.0) as u8;
+    Some((Shot::new(angle, power), frac))
+}
+
+/// Green at low power, through yellow, to red at full power.
+fn power_color(frac: f32) -> Color {
+    let f = frac.clamp(0.0, 1.0);
+    if f < 0.5 {
+        Color::new(0.35 + 1.2 * f, 0.90, 0.35, 1.0)
+    } else {
+        Color::new(0.95, 0.90 - 1.2 * (f - 0.5), 0.30, 1.0)
+    }
+}
+
+/// Golf name for a result, e.g. "Birdie!".
+fn score_name(par: u8, o: Outcome) -> String {
+    if !o.holed {
+        return "Out of strokes".to_owned();
+    }
+    if o.strokes == 1 {
+        return "Hole in one!".to_owned();
+    }
+    match o.strokes as i32 - par as i32 {
+        ..=-3 => "Albatross!".to_owned(),
+        -2 => "Eagle!".to_owned(),
+        -1 => "Birdie!".to_owned(),
+        0 => "Par".to_owned(),
+        1 => "Bogey".to_owned(),
+        2 => "Double bogey".to_owned(),
+        3 => "Triple bogey".to_owned(),
+        n => format!("+{n}"),
+    }
+}
+
+fn plural(n: u8, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Text
+
+/// Playfair Display, cut down to ASCII and renamed (see scripts/make-fonts.py
+/// and assets/fonts/OFL.txt). Built into the WASM: about 22 KB with brotli.
+struct Fonts {
+    regular: Font,
+    bold: Font,
+    logo: Texture2D,
+}
+
+impl Fonts {
+    fn load() -> Self {
+        let load = |bytes: &[u8]| load_ttf_font_from_bytes(bytes).expect("bundled font is valid");
+        Self {
+            regular: load(include_bytes!("../assets/fonts/GolfSerif-Regular.ttf")),
+            bold: load(include_bytes!("../assets/fonts/GolfSerif-Bold.ttf")),
+            logo: {
+                // 160x160 raw RGBA (made from logo.png), so no image decoder
+                // is needed in the WASM build.
+                let t = Texture2D::from_rgba8(160, 160, include_bytes!("../assets/logo.rgba"));
+                t.set_filter(FilterMode::Linear);
+                t
+            },
+        }
+    }
+}
+
+/// Glyphs are rasterized at the screen's real pixel density so text stays
+/// sharp on phones, then scaled back to layout units.
+fn text_params(font: &Font, size: f32, color: Color) -> TextParams<'_> {
+    let dpi = screen_dpi_scale();
+    TextParams {
+        font: Some(font),
+        font_size: (size * dpi).round() as u16,
+        font_scale: 1.0 / dpi,
+        color,
+        ..Default::default()
+    }
+}
+
+fn text_width(font: &Font, text: &str, size: f32) -> f32 {
+    let p = text_params(font, size, WHITE);
+    measure_text(text, p.font, p.font_size, p.font_scale).width
+}
+
+fn draw_label(font: &Font, text: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text_ex(text, x, y, text_params(font, size, color));
+}
+
+fn draw_centered(font: &Font, text: &str, y: f32, size: f32, color: Color) {
+    let x = (screen_width() - text_width(font, text, size)) / 2.0;
+    draw_label(font, text, x, y, size, color);
+}
+
+// ---------------------------------------------------------------------------
+// Game
+
+struct Game {
+    sim: Sim,
+    shots: Vec<Shot>,
+    accumulator: f32,
+    drag_start: Option<P>,
+    finished_at: Option<f64>,
+}
+
+impl Game {
+    fn new() -> Self {
+        let hole = golf::hole(golf::LATEST_HOLE).expect("latest hole exists");
+        Self {
+            sim: Sim::new(hole),
+            shots: Vec::new(),
+            accumulator: 0.0,
+            drag_start: None,
+            finished_at: None,
+        }
+    }
+
+    fn showing_result(&self) -> bool {
+        self.finished_at
+            .is_some_and(|t| get_time() - t >= RESULT_DELAY)
+    }
+
+    fn update(&mut self, view: &View, dt: f32) {
+        if is_key_pressed(KeyCode::R) {
+            *self = Game::new();
+            return;
+        }
+
+        match self.sim.phase() {
+            Phase::Ready => self.handle_aim(view),
+            Phase::Rolling => self.advance(dt),
+            Phase::Holed | Phase::OutOfStrokes => {
+                self.finish_once();
+                // Tap to play again (phones have no R key).
+                if self.showing_result() && is_mouse_button_pressed(MouseButton::Left) {
+                    *self = Game::new();
+                }
+            }
+        }
+    }
+
+    fn handle_aim(&mut self, view: &View) {
+        // macroquad maps touches to the mouse by default, so this covers mobile.
+        if is_mouse_button_pressed(MouseButton::Left) {
+            self.drag_start = Some(mouse_position());
+        }
+        if is_mouse_button_released(MouseButton::Left)
+            && let Some(start) = self.drag_start.take()
+            && let Some((shot, _)) = drag_to_shot(start, mouse_position(), view.scale)
+        {
+            self.sim.shoot(shot).expect("ball is ready");
+            self.shots.push(shot);
+            self.accumulator = 0.0;
+        }
+    }
+
+    /// Run as many fixed steps as real time allows. Rendering speed never
+    /// changes the result, only how fast the animation plays.
+    fn advance(&mut self, dt: f32) {
+        self.accumulator += dt;
+        let dt_step = golf::DT as f32;
+        let mut n = 0;
+        while self.accumulator >= dt_step && n < MAX_STEPS_PER_FRAME {
+            self.accumulator -= dt_step;
+            n += 1;
+            if self.sim.step() != StepEvent::Rolling {
+                self.accumulator = 0.0;
+                break;
+            }
+        }
+        if n == MAX_STEPS_PER_FRAME {
+            // Falling behind: drop the backlog rather than spiral.
+            self.accumulator = 0.0;
+        }
+    }
+
+    /// Mark the end time. Until the server exists, also print the round so it
+    /// can be checked by hand (native only: stdout goes nowhere in a browser).
+    fn finish_once(&mut self) {
+        if self.finished_at.is_some() {
+            return;
+        }
+        self.finished_at = Some(get_time());
+        let outcome = self.sim.outcome().expect("round is over");
+        let replayed = golf::simulate(self.sim.hole().version, &self.shots);
+        println!("shots: {:?}", self.shots);
+        println!("outcome: {outcome:?}, replay: {replayed:?}");
+    }
+
+    // -- drawing -----------------------------------------------------------
+
+    fn draw(&self, view: &View, fonts: &Fonts, course: &Course) {
+        clear_background(BG);
+        course.draw(view);
+        self.draw_ball(view);
+        self.draw_aim(view);
+        self.draw_hud(view, fonts);
+        if self.showing_result() {
+            self.draw_result(view, fonts);
+        }
+    }
+
+    fn draw_ball(&self, view: &View) {
+        if self.sim.phase() == Phase::Holed {
+            return;
+        }
+        let b = view.world(self.sim.ball().pos);
+        let r = golf::BALL_RADIUS as f32 * view.scale;
+        draw_circle(b.x + 0.3 * r, b.y + 0.45 * r, r, SHADOW);
+        draw_circle(b.x, b.y, r, WHITE);
+        draw_circle(
+            b.x - 0.3 * r,
+            b.y - 0.3 * r,
+            0.3 * r,
+            Color::new(1.0, 1.0, 1.0, 0.9),
+        );
+    }
+
+    /// Dotted aim line in the quantized shot's direction, colored by power.
+    fn draw_aim(&self, view: &View) {
+        let Some(start) = self.drag_start else { return };
+        if self.sim.phase() != Phase::Ready {
+            return;
+        }
+        let Some((shot, frac)) = drag_to_shot(start, mouse_position(), view.scale) else {
+            return;
+        };
+        let v = shot.velocity();
+        let len = v.len() as f32;
+        let dir = (v.x as f32 / len, v.y as f32 / len);
+        let ball = pt(self.sim.ball().pos);
+        let color = power_color(frac);
+        let reach = 20.0 + 120.0 * frac;
+        let mut d = 12.0;
+        while d <= reach {
+            let p = view.at((ball.0 + dir.0 * d, ball.1 + dir.1 * d));
+            let fade = 1.0 - 0.5 * d / reach;
+            draw_circle(p.x, p.y, 2.5 * view.scale, Color { a: fade, ..color });
+            d += 10.0;
+        }
+
+        // Power bar under the HUD.
+        let w = screen_width() * 0.5;
+        let x = (screen_width() - w) / 2.0;
+        let y = HUD_HEIGHT * view.ui - 6.0;
+        draw_rectangle(x, y, w, 4.0 * view.ui, Color::new(1.0, 1.0, 1.0, 0.2));
+        draw_rectangle(x, y, w * frac, 4.0 * view.ui, color);
+    }
+
+    fn draw_hud(&self, view: &View, fonts: &Fonts) {
+        draw_rectangle(
+            0.0,
+            0.0,
+            screen_width(),
+            HUD_HEIGHT * view.ui + SCREEN_MARGIN,
+            HUD_BAND,
+        );
+        let size = 24.0 * view.ui;
+        let y = SCREEN_MARGIN + size * 0.95;
+        let par = format!("Par {}", self.sim.hole().par);
+        draw_label(&fonts.regular, &par, SCREEN_MARGIN + 4.0, y, size, HUD_DIM);
+        let strokes = format!("Strokes {}", self.sim.strokes());
+        let strokes_w = text_width(&fonts.bold, &strokes, size);
+        let x = screen_width() - SCREEN_MARGIN - 4.0 - strokes_w;
+        draw_label(&fonts.bold, &strokes, x, y, size, HUD_TEXT);
+
+        // Club name and logo, centered, shrunk to fit between the side labels.
+        let par_w = text_width(&fonts.regular, &par, size);
+        let side = SCREEN_MARGIN + 4.0 + par_w.max(strokes_w) + 10.0 * view.ui;
+        let room = screen_width() - 2.0 * side;
+        let full = 24.0 * view.ui;
+        let measure = |s: f32| text_width(&fonts.bold, CLUB_NAME, s) + s * 0.35 + s * 1.3;
+        let s = full.min(full * room / measure(full)).max(1.0);
+        let logo = s * 1.3;
+        let x = (screen_width() - measure(s)) / 2.0;
+        let mid = y - size * 0.33; // same middle line as the side labels
+        draw_label(&fonts.bold, CLUB_NAME, x, mid + s * 0.33, s, HUD_TEXT);
+        draw_texture_ex(
+            &fonts.logo,
+            x + measure(s) - logo,
+            mid - logo / 2.0,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(logo, logo)),
+                ..Default::default()
+            },
+        );
+    }
+
+    fn draw_result(&self, view: &View, fonts: &Fonts) {
+        let Some(outcome) = self.sim.outcome() else {
+            return;
+        };
+        let par = self.sim.hole().par;
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), OVERLAY);
+
+        let ui = view.ui;
+        let cy = screen_height() * 0.42;
+        let title = score_name(par, outcome);
+        let title_color = if outcome.holed && outcome.strokes <= par {
+            FLAG
+        } else {
+            WHITE
+        };
+        draw_centered(&fonts.bold, &title, cy, 56.0 * ui, title_color);
+        let detail = if outcome.holed {
+            format!("{} - par {par}", plural(outcome.strokes, "stroke"))
+        } else {
+            format!("Scored {}", outcome.strokes)
+        };
+        draw_centered(&fonts.regular, &detail, cy + 46.0 * ui, 26.0 * ui, DIM_TEXT);
+        draw_centered(
+            &fonts.regular,
+            "Tap to play again",
+            cy + 120.0 * ui,
+            22.0 * ui,
+            DIM_TEXT,
+        );
+    }
+}
+
+#[macroquad::main(window_conf)]
+async fn main() {
+    let fonts = Fonts::load();
+    let course = Course::new();
+    let mut game = Game::new();
+    loop {
+        // Refit every frame so window resizes and phone rotation just work.
+        let view = View::fit(game.sim.hole());
+        game.update(&view, get_frame_time());
+        game.draw(&view, &fonts, &course);
+        next_frame().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_maps_to_quantized_shot() {
+        // Drag straight down: ball goes straight up (angle 3/4 turn).
+        let (shot, frac) = drag_to_shot((0.0, 0.0), (0.0, 80.0), 1.0).unwrap();
+        assert_eq!(shot.angle, 3 * golf::ANGLE_STEPS / 4);
+        assert_eq!(frac, 0.5);
+        assert_eq!(shot.power, 180); // sqrt(0.5) * 256 - 1
+
+        // Drag left past full power: ball goes right (angle 0), power clamps.
+        let (shot, _) = drag_to_shot((0.0, 0.0), (-500.0, 0.0), 1.0).unwrap();
+        assert_eq!(shot, Shot::new(0, 255));
+    }
+
+    #[test]
+    fn roll_distance_follows_drag_length() {
+        // On open ground, half the drag should roll about half as far.
+        let roll = |frac: f32| {
+            let (shot, _) = drag_to_shot((0.0, 0.0), (0.0, frac * MAX_DRAG), 1.0).unwrap();
+            let v = shot.velocity().len();
+            v * v / (2.0 * golf::FRICTION)
+        };
+        let ratio = roll(0.25) / roll(0.5);
+        assert!((ratio - 0.5).abs() < 0.02, "ratio {ratio}");
+    }
+
+    #[test]
+    fn tiny_drag_is_ignored() {
+        assert!(drag_to_shot((0.0, 0.0), (1.0, 1.0), 1.0).is_none());
+    }
+
+    #[test]
+    fn score_names() {
+        let o = |strokes, holed| Outcome { strokes, holed };
+        assert_eq!(score_name(2, o(1, true)), "Hole in one!");
+        assert_eq!(score_name(2, o(2, true)), "Par");
+        assert_eq!(score_name(2, o(3, true)), "Bogey");
+        assert_eq!(score_name(3, o(2, true)), "Birdie!");
+        assert_eq!(score_name(2, o(7, true)), "+5");
+        assert_eq!(score_name(2, o(11, false)), "Out of strokes");
+    }
+}

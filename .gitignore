@@ -1,0 +1,17 @@
+# Build output (rebuilt by cargo and scripts/build-web.sh)
+/target
+/dist
+/release
+/release.old
+/release.new
+/release.failed
+/release.tar.gz
+
+# Secrets: the server's settings file holds the signing key
+.env
+
+# Editor, OS and local tool files
+.DS_Store
+.vscode/
+.claude/
+__pycache__/
