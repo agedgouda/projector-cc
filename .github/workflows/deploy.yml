@@ -69,6 +69,6 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           # The key can only run deploy/receive.sh on the server, which reads
           # this archive, swaps it in and checks the game is up.
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          ssh -T -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             "forge@$HOST" < release.tar.gz
           rm -f ~/.ssh/deploy_key
