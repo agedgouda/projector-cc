@@ -18,8 +18,8 @@ const FILES: [(&str, &str); 7] = [
     ("hole.webp", "image/webp"),
     ("og.png", "image/png"),
     // For the page's result screen; the game has its own copies built in.
-    ("GolfSerif-Regular.ttf", "font/ttf"),
     ("GolfSerif-Bold.ttf", "font/ttf"),
+    ("PlusJakartaSans.woff2", "font/woff2"),
 ];
 
 struct Asset {

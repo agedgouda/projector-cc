@@ -8,10 +8,11 @@
 <!-- Start the game download now; the photo below downloads in parallel. -->
 <link rel="preload" href="golf-client.wasm" as="fetch" type="application/wasm" crossorigin>
 <style>
+  /* Body text. Plus Jakarta Sans, Latin letters, every weight in one file. */
   @font-face {
-    font-family: "Golf Serif";
-    src: url("GolfSerif-Regular.ttf") format("truetype");
-    font-weight: 400;
+    font-family: "Plus Jakarta Sans Variable";
+    src: url("PlusJakartaSans.woff2") format("woff2");
+    font-weight: 200 800;
     font-display: swap;
   }
   @font-face {
@@ -52,7 +53,7 @@
     padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
     background: rgba(15, 31, 23, 0.8);
     color: #fff;
-    font-family: "Golf Serif", Georgia, serif;
+    font-family: "Plus Jakarta Sans Variable", system-ui, sans-serif;
     text-align: center;
     overflow-y: auto;
   }
@@ -67,6 +68,7 @@
   .eyebrow { font-size: 18px; color: rgba(255, 255, 255, 0.75); }
   .sheet h1 {
     margin: 0;
+    font-family: "Golf Serif", Georgia, serif;
     font-weight: 700;
     font-size: clamp(40px, 13vw, 56px);
     line-height: 1.05;
@@ -95,7 +97,7 @@
     border: 0;
     cursor: pointer;
   }
-  .primary { background: #d6403a; color: #fff; }
+  .primary { background: rgb(157, 43, 16); color: #fff; }
   .secondary { background: transparent; color: #fff; border: 1.5px solid rgba(255, 255, 255, 0.6); }
   .hint { font-size: 14px; color: #ffb4a8; text-align: left; }
   .hint[hidden] { display: none; }
@@ -369,7 +371,7 @@
     });
     load("golf-client.wasm");
     // Fetch the result screen's fonts now, so they're ready when it shows.
-    document.fonts.load('400 20px "Golf Serif"');
+    document.fonts.load('400 20px "Plus Jakarta Sans Variable"');
     document.fonts.load('700 20px "Golf Serif"');
   })();
 </script>
