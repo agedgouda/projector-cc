@@ -20,8 +20,10 @@ cp target/wasm32-unknown-unknown/web/golf-client.wasm dist/
 cp golf-client/assets/hole.webp dist/
 # Link-preview picture for the server's challenge pages.
 cp golf-client/assets/og.png dist/
+# Fonts for the page's result screen.
+cp golf-client/assets/fonts/GolfSerif-Regular.ttf golf-client/assets/fonts/GolfSerif-Bold.ttf dist/
 
-for f in dist/*.wasm dist/*.js dist/*.html; do
+for f in dist/*.wasm dist/*.js dist/*.html dist/*.ttf; do
   brotli -f -q 11 -o "$f.br" "$f"
   gzip -f -9 -k "$f"
 done

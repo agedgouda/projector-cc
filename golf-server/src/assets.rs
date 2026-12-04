@@ -11,12 +11,15 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io, path::Path};
 
 /// Served name and content type. Text files have .br/.gz copies next to them.
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 7] = [
     ("index.html", "text/html; charset=utf-8"),
     ("mq_js_bundle.js", "text/javascript; charset=utf-8"),
     ("golf-client.wasm", "application/wasm"),
     ("hole.webp", "image/webp"),
     ("og.png", "image/png"),
+    // For the page's result screen; the game has its own copies built in.
+    ("GolfSerif-Regular.ttf", "font/ttf"),
+    ("GolfSerif-Bold.ttf", "font/ttf"),
 ];
 
 struct Asset {

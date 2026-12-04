@@ -100,7 +100,10 @@ pub struct Segment {
 
 impl Segment {
     pub const fn new(ax: f64, ay: f64, bx: f64, by: f64) -> Self {
-        Self { a: Vec2::new(ax, ay), b: Vec2::new(bx, by) }
+        Self {
+            a: Vec2::new(ax, ay),
+            b: Vec2::new(bx, by),
+        }
     }
 
     /// Closest point on the segment to `p`. Segments must have non-zero length.
@@ -282,7 +285,10 @@ impl Sim {
     pub fn new(hole: &'static Hole) -> Self {
         Self {
             hole,
-            ball: Ball { pos: hole.tee, vel: Vec2::ZERO },
+            ball: Ball {
+                pos: hole.tee,
+                vel: Vec2::ZERO,
+            },
             strokes: 0,
             phase: Phase::Ready,
             steps: 0,
@@ -308,7 +314,10 @@ impl Sim {
     /// Final result, once the ball is holed or strokes ran out.
     pub fn outcome(&self) -> Option<Outcome> {
         match self.phase {
-            Phase::Holed => Some(Outcome { strokes: self.strokes, holed: true }),
+            Phase::Holed => Some(Outcome {
+                strokes: self.strokes,
+                holed: true,
+            }),
             Phase::OutOfStrokes => Some(Outcome {
                 strokes: self.hole.max_strokes + 1,
                 holed: false,
@@ -344,7 +353,11 @@ impl Sim {
         // Friction: constant deceleration, clamped at zero.
         let speed = ball.vel.len();
         let slowed = speed - FRICTION * DT;
-        ball.vel = if slowed > 0.0 { ball.vel * (slowed / speed) } else { Vec2::ZERO };
+        ball.vel = if slowed > 0.0 {
+            ball.vel * (slowed / speed)
+        } else {
+            Vec2::ZERO
+        };
 
         ball.pos = ball.pos + ball.vel * DT;
         for wall in self.hole.walls {
@@ -413,7 +426,9 @@ fn collide(ball: &mut Ball, wall: &Segment) {
 
 /// Replay a full round. This is what the server trusts.
 pub fn simulate(hole_version: u8, shots: &[Shot]) -> Result<Outcome, SimError> {
-    replay(hole_version, shots)?.outcome().ok_or(SimError::Incomplete)
+    replay(hole_version, shots)?
+        .outcome()
+        .ok_or(SimError::Incomplete)
 }
 
 fn replay(hole_version: u8, shots: &[Shot]) -> Result<Sim, SimError> {
@@ -467,7 +482,11 @@ mod tests {
     fn hole_walls_have_length() {
         for h in &HOLES {
             for w in h.walls {
-                assert!((w.b - w.a).len_sq() > 0.0, "zero-length wall in v{}", h.version);
+                assert!(
+                    (w.b - w.a).len_sq() > 0.0,
+                    "zero-length wall in v{}",
+                    h.version
+                );
             }
         }
     }
@@ -507,18 +526,36 @@ mod tests {
 
     #[test]
     fn known_ace() {
-        assert_eq!(simulate(1, &ACE), Ok(Outcome { strokes: 1, holed: true }));
+        assert_eq!(
+            simulate(1, &ACE),
+            Ok(Outcome {
+                strokes: 1,
+                holed: true
+            })
+        );
     }
 
     #[test]
     fn known_two_shot_hole() {
-        assert_eq!(simulate(1, &TWO_PUTT), Ok(Outcome { strokes: 2, holed: true }));
+        assert_eq!(
+            simulate(1, &TWO_PUTT),
+            Ok(Outcome {
+                strokes: 2,
+                holed: true
+            })
+        );
     }
 
     #[test]
     fn out_of_strokes_scores_max_plus_one() {
         let shots = [SHORT; 10];
-        assert_eq!(simulate(1, &shots), Ok(Outcome { strokes: 11, holed: false }));
+        assert_eq!(
+            simulate(1, &shots),
+            Ok(Outcome {
+                strokes: 11,
+                holed: false
+            })
+        );
     }
 
     #[test]
@@ -526,7 +563,10 @@ mod tests {
         assert_eq!(simulate(99, &ACE), Err(SimError::UnknownHole));
         assert_eq!(simulate(1, &[]), Err(SimError::NoShots));
         assert_eq!(simulate(1, &[SHORT; 11]), Err(SimError::TooManyShots));
-        assert_eq!(simulate(1, &[Shot::new(ANGLE_STEPS, 10)]), Err(SimError::InvalidShot));
+        assert_eq!(
+            simulate(1, &[Shot::new(ANGLE_STEPS, 10)]),
+            Err(SimError::InvalidShot)
+        );
         assert_eq!(simulate(1, &[ACE[0], SHORT]), Err(SimError::ShotAfterHoled));
         assert_eq!(simulate(1, &[SHORT]), Err(SimError::Incomplete));
     }
@@ -599,7 +639,10 @@ mod tests {
             sim.shoot(Shot::new(a, 255)).unwrap();
             while sim.step() == StepEvent::Rolling {
                 let p = sim.ball().pos;
-                assert!(p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y, "escaped at angle {a}: {p:?}");
+                assert!(
+                    p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y,
+                    "escaped at angle {a}: {p:?}"
+                );
             }
         }
     }

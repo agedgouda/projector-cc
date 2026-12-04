@@ -58,9 +58,13 @@ async fn security_headers(mut res: Response) -> Response {
 // ---------------------------------------------------------------------------
 // Pages and files
 
-fn page_response(state: &AppState, card: &page::Card, token: Option<&str>) -> Response {
+fn page_response(
+    state: &AppState,
+    card: &page::Card,
+    challenge: Option<page::Challenge>,
+) -> Response {
     let index = state.assets.text("index.html").unwrap_or_default();
-    let html = page::render(index, &state.public_url, card, token);
+    let html = page::render(index, &state.public_url, card, challenge);
     ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
 }
 
@@ -74,7 +78,11 @@ async fn challenge_page(State(state): State<Arc<AppState>>, Path(token): Path<St
     match state.signer.decode(&token) {
         Ok(round) => {
             let card = page::challenge_card(&state.public_url, &token, &round);
-            page_response(&state, &card, Some(&token))
+            let challenge = page::Challenge {
+                token: &token,
+                hole_version: round.hole_version,
+            };
+            page_response(&state, &card, Some(challenge))
         }
         Err(_) => {
             let mut res = page_response(&state, &page::home_card(&state.public_url), None);

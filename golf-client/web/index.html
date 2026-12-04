@@ -8,6 +8,18 @@
 <!-- Start the game download now; the photo below downloads in parallel. -->
 <link rel="preload" href="golf-client.wasm" as="fetch" type="application/wasm" crossorigin>
 <style>
+  @font-face {
+    font-family: "Golf Serif";
+    src: url("GolfSerif-Regular.ttf") format("truetype");
+    font-weight: 400;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Golf Serif";
+    src: url("GolfSerif-Bold.ttf") format("truetype");
+    font-weight: 700;
+    font-display: swap;
+  }
   html, body {
     margin: 0;
     height: 100%;
@@ -28,12 +40,310 @@
     -webkit-touch-callout: none;
     outline: none;
   }
+
+  /* Result and challenge screens, drawn over the game. */
+  .sheet {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+    background: rgba(15, 31, 23, 0.8);
+    color: #fff;
+    font-family: "Golf Serif", Georgia, serif;
+    text-align: center;
+    overflow-y: auto;
+  }
+  .sheet[hidden] { display: none; }
+  .panel {
+    width: min(100%, 360px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sheet p { margin: 0; }
+  .eyebrow { font-size: 18px; color: rgba(255, 255, 255, 0.75); }
+  .sheet h1 {
+    margin: 0;
+    font-weight: 700;
+    font-size: clamp(40px, 13vw, 56px);
+    line-height: 1.05;
+  }
+  .sheet h1.good { color: #d6403a; }
+  .sheet h1.sentence { font-size: clamp(28px, 8vw, 36px); line-height: 1.15; }
+  .detail { font-size: 22px; color: rgba(255, 255, 255, 0.75); margin-bottom: 16px !important; }
+  label { font-size: 16px; color: rgba(255, 255, 255, 0.8); text-align: left; }
+  input {
+    font: inherit;
+    font-size: 18px; /* 16px or more, or iPhones zoom in on focus */
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    outline-color: #d6403a;
+  }
+  input[hidden] { display: none; }
+  button {
+    font: inherit;
+    font-weight: 700;
+    font-size: 20px;
+    padding: 14px;
+    border-radius: 999px;
+    border: 0;
+    cursor: pointer;
+  }
+  .primary { background: #d6403a; color: #fff; }
+  .secondary { background: transparent; color: #fff; border: 1.5px solid rgba(255, 255, 255, 0.6); }
+  .hint { font-size: 14px; color: #ffb4a8; text-align: left; }
+  .hint[hidden] { display: none; }
+  .status { min-height: 1.3em; font-size: 16px; color: rgba(255, 255, 255, 0.85); }
 </style>
 </head>
 <body>
 <canvas id="glcanvas" tabindex="1"></canvas>
+
+<div id="intro" class="sheet" role="dialog" aria-modal="true" aria-labelledby="intro-title" hidden>
+  <div class="panel">
+    <p class="eyebrow">You've been challenged</p>
+    <h1 id="intro-title" class="sentence"></h1>
+    <p class="detail">Drag back from the ball to aim, then let go.</p>
+    <button id="intro-play" class="primary">Play</button>
+  </div>
+</div>
+
+<div id="result" class="sheet" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
+  <div class="panel">
+    <p id="result-eyebrow" class="eyebrow" hidden></p>
+    <h1 id="result-title"></h1>
+    <p id="result-detail" class="detail"></p>
+    <label for="name">Your name <span>(optional)</span></label>
+    <input id="name" maxlength="16" autocomplete="off" autocapitalize="words"
+           spellcheck="false" enterkeyhint="send">
+    <p id="name-hint" class="hint" hidden>Up to 16 letters, numbers, spaces or . _ -</p>
+    <button id="share" class="primary">Challenge a friend</button>
+    <input id="link" readonly hidden aria-label="Challenge link">
+    <p id="status" class="status" role="status"></p>
+    <button id="again" class="secondary">Play again</button>
+  </div>
+</div>
+
 <script src="mq_js_bundle.js"></script>
 <script>
+  // The page side of the game (see golf-client/src/page.rs). The game hands
+  // over each finished round; this sends it to the server, which replays it
+  // and signs a share link. Nothing is stored, here or on the server.
+  const $ = (id) => document.getElementById(id);
+  const NAME_OK = /^[A-Za-z0-9 ._-]{1,16}$/;
+
+  // Set by the server on challenge links (/c/TOKEN).
+  const meta = document.querySelector('meta[name="golf-challenge"]');
+  const challenge = meta && {
+    token: meta.content,
+    hole: Number(meta.dataset.hole) || 0,
+    title: document.title,
+  };
+
+  let round = null;   // the finished round from the game
+  let roundId = 0;    // so answers for an old round are ignored
+  let links = new Map(); // name -> Promise of this round's share link
+  let restart = 0;
+
+  miniquad_add_plugin({
+    name: "golf_page",
+    version: 1,
+    register_plugin: (importObject) => {
+      importObject.env.golf_page_hole_version = () => (challenge ? challenge.hole : 0);
+      importObject.env.golf_page_round_over = (ptr, len) => {
+        const bytes = new Uint8Array(wasm_memory.buffer, ptr, len);
+        showResult(JSON.parse(new TextDecoder().decode(bytes)));
+      };
+      importObject.env.golf_page_take_restart = () => {
+        const r = restart;
+        restart = 0;
+        return r;
+      };
+    },
+  });
+
+  // -- server -------------------------------------------------------------
+
+  async function verify(r, name, withChallenge) {
+    const body = { hole_version: r.hole_version, shots: r.shots };
+    if (name) body.nickname = name;
+    if (withChallenge && challenge) body.challenge = challenge.token;
+    const res = await fetch("verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || `the server answered ${res.status}`);
+      err.fromServer = true;
+      throw err;
+    }
+    return data;
+  }
+
+  // Offline and server down read differently from the server saying no.
+  function failure(e) {
+    return e && e.fromServer
+      ? `Something went wrong: ${e.message}.`
+      : "Couldn't reach the server. Check your connection and try again.";
+  }
+
+  function remember(name, request) {
+    const url = request.then((d) => d.url);
+    url.catch(() => links.delete(name));
+    links.set(name, url);
+  }
+
+  function linkFor(name) {
+    if (!links.has(name)) remember(name, verify(round, name, false));
+    return links.get(name);
+  }
+
+  // -- result screen ------------------------------------------------------
+
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  function setStatus(text) {
+    $("status").textContent = text;
+  }
+
+  function cleanName() {
+    const name = $("name").value.trim();
+    const ok = name === "" || NAME_OK.test(name);
+    $("name-hint").hidden = ok;
+    return ok ? name : null;
+  }
+
+  function showResult(r) {
+    round = r;
+    const id = ++roundId;
+    links = new Map();
+    $("result-eyebrow").hidden = true;
+    $("result-title").textContent = r.title;
+    $("result-title").classList.toggle("good", r.good);
+    $("result-detail").textContent = r.detail;
+    const touch = matchMedia("(pointer: coarse)").matches;
+    $("share").textContent = touch
+      ? (challenge ? "Send it back" : "Challenge a friend")
+      : (challenge ? "Copy link to send back" : "Copy challenge link");
+    $("link").hidden = true;
+    setStatus(challenge ? "Checking the result…" : "");
+    $("result").hidden = false;
+    $("share").focus({ preventScroll: true });
+
+    const name = cleanName() || "";
+    const request = verify(r, name, true);
+    remember(name, request);
+    request.then(
+      (data) => {
+        if (id !== roundId) return;
+        if (data.challenge) showVerdict(r, data.challenge);
+        setStatus("");
+      },
+      (e) => {
+        if (id !== roundId) return;
+        setStatus(failure(e));
+      },
+    );
+  }
+
+  function showVerdict(r, c) {
+    const them = c.their_nickname || "Your friend";
+    const title = { win: "You win!", lose: `${them} wins`, draw: "It's a draw" }[c.result];
+    $("result-eyebrow").textContent = r.title;
+    $("result-eyebrow").hidden = false;
+    $("result-title").textContent = title;
+    $("result-title").classList.toggle("good", c.result === "win");
+    $("result-detail").textContent =
+      `You ${plural(r.strokes, "stroke")} · ${them} ${plural(c.their_strokes, "stroke")}`;
+  }
+
+  function shareText(r) {
+    const where = "at Projector Country Club";
+    if (r.holed && r.strokes === 1) return `I got a hole in one ${where}. Can you match it?`;
+    if (r.holed) return `I holed it in ${r.strokes} ${where}. Can you beat that?`;
+    return `I scored ${r.strokes} ${where}. Can you beat that?`;
+  }
+
+  async function share() {
+    const name = cleanName();
+    if (name === null || !round) return;
+    const id = roundId;
+    $("link").hidden = true;
+    setStatus("");
+    let url;
+    try {
+      url = await linkFor(name);
+    } catch (e) {
+      setStatus(failure(e));
+      return;
+    }
+    if (id !== roundId) return;
+    const text = shareText(round);
+    // Phones and tablets get the share sheet. Computers copy the link: their
+    // share menus are slow to open and rarely how people send a link.
+    const touch = matchMedia("(pointer: coarse)").matches;
+    if (touch && navigator.share) {
+      try {
+        await navigator.share({ text, url });
+        return;
+      } catch (e) {
+        if (e.name === "AbortError") return; // closed the share sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      $("link").value = url;
+      $("link").hidden = false;
+      setStatus("Link copied. Send it to a friend.");
+    } catch {
+      $("link").value = url;
+      $("link").hidden = false;
+      $("link").select();
+      setStatus("Copy this link and send it to a friend.");
+    }
+  }
+
+  let typing = 0;
+  $("name").addEventListener("input", () => {
+    clearTimeout(typing);
+    // Get the link with the new name ready while they finish typing, so
+    // Share opens straight away.
+    typing = setTimeout(() => {
+      const name = cleanName();
+      if (name !== null && round) linkFor(name).catch(() => {});
+    }, 400);
+  });
+  $("name").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") share();
+  });
+  // The game's JS swallows paste events page-wide; let the name box have them.
+  $("name").addEventListener("paste", (e) => e.stopPropagation());
+  $("share").addEventListener("click", share);
+  $("again").addEventListener("click", () => {
+    $("result").hidden = true;
+    round = null;
+    roundId++;
+    restart = 1;
+    $("glcanvas").focus();
+  });
+
+  if (challenge) {
+    $("intro-title").textContent = challenge.title;
+    $("intro").hidden = false;
+    $("intro-play").addEventListener("click", () => {
+      $("intro").hidden = true;
+      $("glcanvas").focus();
+    });
+  }
+
   // The course photo is decoded by the browser, then copied into the game when
   // it asks (see golf-client/src/course.rs), so the WASM needs no image decoder.
   (async () => {
@@ -58,6 +368,9 @@
       },
     });
     load("golf-client.wasm");
+    // Fetch the result screen's fonts now, so they're ready when it shows.
+    document.fonts.load('400 20px "Golf Serif"');
+    document.fonts.load('700 20px "Golf Serif"');
   })();
 </script>
 </body>

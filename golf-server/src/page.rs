@@ -48,7 +48,18 @@ pub fn base_path(public_url: &str) -> String {
 /// `index.html` with a `<base>` so its files load from the right place on
 /// any page (including `/c/TOKEN`, and when the site lives under a path),
 /// plus the card's tags (and the challenge token, for the game).
-pub fn render(index_html: &str, public_url: &str, card: &Card, token: Option<&str>) -> String {
+/// For a challenge page: the token, and the hole it was played on.
+pub struct Challenge<'a> {
+    pub token: &'a str,
+    pub hole_version: u8,
+}
+
+pub fn render(
+    index_html: &str,
+    public_url: &str,
+    card: &Card,
+    challenge: Option<Challenge>,
+) -> String {
     let title = escape(&card.title);
     let description = escape(&card.description);
     let url = escape(&card.url);
@@ -68,10 +79,11 @@ pub fn render(index_html: &str, public_url: &str, card: &Card, token: Option<&st
 <meta name="twitter:image" content="{image}">
 "#
     );
-    if let Some(token) = token {
+    if let Some(c) = challenge {
         tags.push_str(&format!(
-            "<meta name=\"golf-challenge\" content=\"{}\">\n",
-            escape(token)
+            "<meta name=\"golf-challenge\" content=\"{}\" data-hole=\"{}\">\n",
+            escape(c.token),
+            c.hole_version
         ));
     }
     let with_title = index_html.replacen(
@@ -127,11 +139,15 @@ mod tests {
     #[test]
     fn render_adds_tags_and_token() {
         let card = home_card("https://golf.example");
-        let html = render(INDEX, "https://golf.example", &card, Some("abc_-1"));
+        let challenge = Challenge {
+            token: "abc_-1",
+            hole_version: 1,
+        };
+        let html = render(INDEX, "https://golf.example", &card, Some(challenge));
         assert!(
             html.contains(r#"<meta property="og:image" content="https://golf.example/og.png">"#)
         );
-        assert!(html.contains(r#"<meta name="golf-challenge" content="abc_-1">"#));
+        assert!(html.contains(r#"<meta name="golf-challenge" content="abc_-1" data-hole="1">"#));
         assert!(html.contains("<title>Minigolf: one hole, one challenge</title>"));
         assert!(html.find("og:title").unwrap() < html.find("</head>").unwrap());
     }

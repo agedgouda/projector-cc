@@ -6,6 +6,7 @@
 //! integers are what gets recorded and replayed by the server.
 
 mod course;
+mod page;
 
 use course::{Course, WALL_THICKNESS};
 use golf_core::{self as golf, Outcome, Phase, Shot, Sim, StepEvent};
@@ -234,23 +235,35 @@ fn draw_centered(font: &Font, text: &str, y: f32, size: f32, color: Color) {
 // Game
 
 struct Game {
+    hole_version: u8,
     sim: Sim,
     shots: Vec<Shot>,
     accumulator: f32,
     drag_start: Option<P>,
     finished_at: Option<f64>,
+    /// The page has been given this round.
+    reported: bool,
 }
 
 impl Game {
-    fn new() -> Self {
-        let hole = golf::hole(golf::LATEST_HOLE).expect("latest hole exists");
+    /// A round on the given hole, or the latest if this build doesn't have it.
+    fn new(hole_version: u8) -> Self {
+        let hole = golf::hole(hole_version)
+            .or_else(|| golf::hole(golf::LATEST_HOLE))
+            .expect("latest hole exists");
         Self {
+            hole_version: hole.version,
             sim: Sim::new(hole),
             shots: Vec::new(),
             accumulator: 0.0,
             drag_start: None,
             finished_at: None,
+            reported: false,
         }
+    }
+
+    fn restart(&mut self) {
+        *self = Game::new(self.hole_version);
     }
 
     fn showing_result(&self) -> bool {
@@ -259,8 +272,11 @@ impl Game {
     }
 
     fn update(&mut self, view: &View, dt: f32) {
-        if is_key_pressed(KeyCode::R) {
-            *self = Game::new();
+        // R restarts natively; on the web the page's "Play again" does, so the
+        // game never restarts behind an open result screen.
+        let r_key = !page::HAS_PAGE && is_key_pressed(KeyCode::R);
+        if r_key || page::take_restart() {
+            self.restart();
             return;
         }
 
@@ -269,9 +285,13 @@ impl Game {
             Phase::Rolling => self.advance(dt),
             Phase::Holed | Phase::OutOfStrokes => {
                 self.finish_once();
-                // Tap to play again (phones have no R key).
-                if self.showing_result() && is_mouse_button_pressed(MouseButton::Left) {
-                    *self = Game::new();
+                if self.showing_result() {
+                    self.report_once();
+                    // Native: tap to play again. On the web the page's
+                    // "Play again" button does it (see take_restart).
+                    if !page::HAS_PAGE && is_mouse_button_pressed(MouseButton::Left) {
+                        self.restart();
+                    }
                 }
             }
         }
@@ -312,17 +332,41 @@ impl Game {
         }
     }
 
-    /// Mark the end time. Until the server exists, also print the round so it
-    /// can be checked by hand (native only: stdout goes nowhere in a browser).
+    /// Mark the end time, so the drop is seen before the result shows.
     fn finish_once(&mut self) {
-        if self.finished_at.is_some() {
+        if self.finished_at.is_none() {
+            self.finished_at = Some(get_time());
+        }
+    }
+
+    /// Hand the finished round to the page, which sends it to the server.
+    fn report_once(&mut self) {
+        if self.reported {
             return;
         }
-        self.finished_at = Some(get_time());
+        self.reported = true;
         let outcome = self.sim.outcome().expect("round is over");
-        let replayed = golf::simulate(self.sim.hole().version, &self.shots);
-        println!("shots: {:?}", self.shots);
-        println!("outcome: {outcome:?}, replay: {replayed:?}");
+        let (title, detail, good) = self.result_text(outcome);
+        page::round_over(&page::round_json(
+            self.hole_version,
+            &self.shots,
+            outcome,
+            &title,
+            &detail,
+            good,
+        ));
+    }
+
+    /// Headline, score line, and whether it's a good score (par or better).
+    fn result_text(&self, outcome: Outcome) -> (String, String, bool) {
+        let par = self.sim.hole().par;
+        let title = score_name(par, outcome);
+        let detail = if outcome.holed {
+            format!("{} - par {par}", plural(outcome.strokes, "stroke"))
+        } else {
+            format!("Scored {}", outcome.strokes)
+        };
+        (title, detail, outcome.holed && outcome.strokes <= par)
     }
 
     // -- drawing -----------------------------------------------------------
@@ -333,7 +377,8 @@ impl Game {
         self.draw_ball(view);
         self.draw_aim(view);
         self.draw_hud(view, fonts);
-        if self.showing_result() {
+        // On the web the page draws the result over the game.
+        if self.showing_result() && !page::HAS_PAGE {
             self.draw_result(view, fonts);
         }
     }
@@ -429,23 +474,13 @@ impl Game {
         let Some(outcome) = self.sim.outcome() else {
             return;
         };
-        let par = self.sim.hole().par;
+        let (title, detail, good) = self.result_text(outcome);
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), OVERLAY);
 
         let ui = view.ui;
         let cy = screen_height() * 0.42;
-        let title = score_name(par, outcome);
-        let title_color = if outcome.holed && outcome.strokes <= par {
-            FLAG
-        } else {
-            WHITE
-        };
+        let title_color = if good { FLAG } else { WHITE };
         draw_centered(&fonts.bold, &title, cy, 56.0 * ui, title_color);
-        let detail = if outcome.holed {
-            format!("{} - par {par}", plural(outcome.strokes, "stroke"))
-        } else {
-            format!("Scored {}", outcome.strokes)
-        };
         draw_centered(&fonts.regular, &detail, cy + 46.0 * ui, 26.0 * ui, DIM_TEXT);
         draw_centered(
             &fonts.regular,
@@ -461,7 +496,7 @@ impl Game {
 async fn main() {
     let fonts = Fonts::load();
     let course = Course::new();
-    let mut game = Game::new();
+    let mut game = Game::new(page::challenge_hole().unwrap_or(golf::LATEST_HOLE));
     loop {
         // Refit every frame so window resizes and phone rotation just work.
         let view = View::fit(game.sim.hole());
