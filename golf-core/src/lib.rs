@@ -279,6 +279,8 @@ pub struct Sim {
     strokes: u8,
     phase: Phase,
     steps: u32,
+    /// Hardest wall hit in the last step (see `last_impact`).
+    impact: f64,
 }
 
 impl Sim {
@@ -292,6 +294,7 @@ impl Sim {
             strokes: 0,
             phase: Phase::Ready,
             steps: 0,
+            impact: 0.0,
         }
     }
 
@@ -309,6 +312,13 @@ impl Sim {
 
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    /// Speed into the wall, units per second, of the hardest wall hit in the
+    /// last `step()`; 0 if the ball hit none. For sound only: no result
+    /// depends on it.
+    pub fn last_impact(&self) -> f64 {
+        self.impact
     }
 
     /// Final result, once the ball is holed or strokes ran out.
@@ -345,6 +355,7 @@ impl Sim {
 
     /// Advance one fixed timestep of `DT`.
     pub fn step(&mut self) -> StepEvent {
+        self.impact = 0.0;
         if self.phase != Phase::Rolling {
             return StepEvent::Idle;
         }
@@ -361,7 +372,10 @@ impl Sim {
 
         ball.pos = ball.pos + ball.vel * DT;
         for wall in self.hole.walls {
-            collide(ball, wall);
+            let hit = collide(ball, wall);
+            if hit > self.impact {
+                self.impact = hit;
+            }
         }
         self.steps += 1;
 
@@ -406,14 +420,15 @@ impl Sim {
 }
 
 /// Push the ball out of a wall and reflect the velocity's normal part.
-fn collide(ball: &mut Ball, wall: &Segment) {
+/// Returns the speed it was moving into the wall, or 0 if it wasn't.
+fn collide(ball: &mut Ball, wall: &Segment) -> f64 {
     let q = wall.closest_point(ball.pos);
     let d = ball.pos - q;
     let dist_sq = d.len_sq();
     // dist_sq == 0 would mean the center is on the wall; the speed cap makes
     // that unreachable, and skipping it avoids a NaN.
     if dist_sq >= BALL_RADIUS * BALL_RADIUS || dist_sq == 0.0 {
-        return;
+        return 0.0;
     }
     let dist = dist_sq.sqrt();
     let n = Vec2::new(d.x / dist, d.y / dist);
@@ -421,7 +436,9 @@ fn collide(ball: &mut Ball, wall: &Segment) {
     let vn = ball.vel.dot(n);
     if vn < 0.0 {
         ball.vel = ball.vel - n * ((1.0 + RESTITUTION) * vn);
+        return -vn;
     }
+    0.0
 }
 
 /// Replay a full round. This is what the server trusts.

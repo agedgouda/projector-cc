@@ -162,6 +162,7 @@
         const bytes = new Uint8Array(wasm_memory.buffer, ptr, len);
         showResult(JSON.parse(new TextDecoder().decode(bytes)));
       };
+      importObject.env.golf_page_sound = (kind, strength) => playSound(kind, strength);
       importObject.env.golf_page_take_restart = () => {
         const r = restart;
         restart = 0;
@@ -169,6 +170,112 @@
       };
     },
   });
+
+  // -- sound --------------------------------------------------------------
+  // Synthesized with Web Audio, so there are no sound files to download.
+  // Browsers only allow audio after a tap or key, so the context is made or
+  // resumed on the first one (the first putt always follows a tap).
+
+  let audio = null;
+  let noise = null; // one second of white noise, shared by every sound
+
+  function unlockAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audio) {
+      audio = new AC();
+      noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (audio.state !== "running") audio.resume();
+  }
+  for (const ev of ["pointerdown", "touchend", "mousedown", "keydown"]) {
+    addEventListener(ev, unlockAudio, { capture: true, passive: true });
+  }
+
+  // A sharp-attack envelope on a new gain node: peak at t, gone after decay.
+  function env(t, peak, decay) {
+    const g = audio.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+    g.connect(audio.destination);
+    return g;
+  }
+
+  // Filtered noise burst: the "click" of a hard contact.
+  function click(t, freq, q, peak, decay) {
+    const src = audio.createBufferSource();
+    src.buffer = noise;
+    const f = audio.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = freq;
+    f.Q.value = q;
+    src.connect(f).connect(env(t, peak, decay));
+    src.start(t, Math.random() * 0.5, decay + 0.01);
+  }
+
+  // Decaying sine, optionally sliding in pitch: the body of a knock.
+  function tone(t, from, to, peak, decay, type = "sine") {
+    const o = audio.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(from, t);
+    o.frequency.exponentialRampToValueAtTime(to, t + decay);
+    o.connect(env(t, peak, decay));
+    o.start(t);
+    o.stop(t + decay + 0.01);
+  }
+
+  // Putter face on the ball: a short, bright "tock".
+  function puttSound(t, s) {
+    const v = 0.25 + 0.55 * s;
+    click(t, 3200, 2.5, 0.9 * v, 0.025);
+    tone(t, 1250, 1100, 0.45 * v, 0.05);
+    tone(t, 520, 420, 0.35 * v, 0.07, "triangle");
+  }
+
+  // Ball on concrete: a hard, dry knock, duller than the putter.
+  function wallSound(t, s) {
+    const v = 0.08 + 0.7 * s;
+    click(t, 1800 + 800 * s, 1.2, 0.8 * v, 0.035);
+    tone(t, 900, 620, 0.35 * v, 0.045, "triangle");
+    tone(t, 210, 160, 0.3 * v, 0.06);
+  }
+
+  // Into the cup: a short fall, a hollow clunk on the bottom, then a few
+  // ever smaller, quicker bounces rattling in the plastic cup.
+  function cupSound(t) {
+    const hit = (at, v) => {
+      click(at, 2400, 3, 0.5 * v, 0.03);
+      tone(at, 430, 380, 0.5 * v, 0.14);
+      tone(at, 860, 760, 0.18 * v, 0.08);
+      tone(at, 140, 110, 0.4 * v, 0.12);
+    };
+    let at = t + 0.06;
+    let gap = 0.13;
+    let v = 1;
+    for (let i = 0; i < 6; i++) {
+      hit(at, v);
+      at += gap;
+      gap *= 0.62;
+      v *= 0.5;
+    }
+  }
+
+  let lastWall = 0;
+  function playSound(kind, strength) {
+    if (!audio || audio.state !== "running") return;
+    const t = audio.currentTime + 0.005;
+    const s = Math.min(Math.max(strength, 0), 1);
+    if (kind === 1) puttSound(t, s);
+    else if (kind === 2) {
+      // Hitting a corner touches two walls a step apart: one knock.
+      if (t - lastWall < 0.03) return;
+      lastWall = t;
+      wallSound(t, s);
+    } else if (kind === 3) cupSound(t);
+  }
 
   // -- server -------------------------------------------------------------
 

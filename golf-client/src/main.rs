@@ -18,6 +18,11 @@ const MAX_DRAG: f32 = 220.0;
 const MIN_DRAG: f32 = 4.0;
 /// Upper bound on physics steps per frame, so a long frame can't stall.
 const MAX_STEPS_PER_FRAME: u32 = 32;
+/// Wall hits slower than this (units per second) make no sound, so a ball
+/// rolling along a wall doesn't buzz.
+const WALL_SOUND_MIN: f64 = 20.0;
+/// Wall hit speed that gives the loudest knock.
+const WALL_SOUND_MAX: f64 = 900.0;
 /// Pause after the round ends before the result screen, so the drop is seen.
 const RESULT_DELAY: f64 = 0.6;
 
@@ -307,9 +312,10 @@ impl Game {
         }
         if is_mouse_button_released(MouseButton::Left)
             && let Some(start) = self.drag_start.take()
-            && let Some((shot, _)) = drag_to_shot(start, mouse_position(), view.scale)
+            && let Some((shot, frac)) = drag_to_shot(start, mouse_position(), view.scale)
         {
             self.sim.shoot(shot).expect("ball is ready");
+            page::sound(page::Sound::Putt, frac);
             self.shots.push(shot);
             self.accumulator = 0.0;
         }
@@ -324,7 +330,15 @@ impl Game {
         while self.accumulator >= dt_step && n < MAX_STEPS_PER_FRAME {
             self.accumulator -= dt_step;
             n += 1;
-            if self.sim.step() != StepEvent::Rolling {
+            let event = self.sim.step();
+            let impact = self.sim.last_impact();
+            if impact > WALL_SOUND_MIN {
+                page::sound(page::Sound::Wall, (impact / WALL_SOUND_MAX).min(1.0) as f32);
+            }
+            if event == StepEvent::Holed {
+                page::sound(page::Sound::Cup, 1.0);
+            }
+            if event != StepEvent::Rolling {
                 self.accumulator = 0.0;
                 break;
             }

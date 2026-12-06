@@ -38,6 +38,7 @@ mod imp {
         fn golf_page_hole_version() -> u32;
         fn golf_page_round_over(json: *const u8, len: u32);
         fn golf_page_take_restart() -> u32;
+        fn golf_page_sound(kind: u32, strength: f32);
     }
 
     /// The page shows the result screen.
@@ -56,6 +57,11 @@ mod imp {
     /// True once after the player taps "Play again" on the page.
     pub fn take_restart() -> bool {
         unsafe { golf_page_take_restart() != 0 }
+    }
+
+    /// Play a sound (see `Sound`) at a strength from 0 to 1.
+    pub fn sound(kind: super::Sound, strength: f32) {
+        unsafe { golf_page_sound(kind as u32, strength) }
     }
 
     /// miniquad checks each JS plugin has a matching export like this.
@@ -81,9 +87,24 @@ mod imp {
     pub fn take_restart() -> bool {
         false
     }
+
+    /// Native builds are silent.
+    pub fn sound(_kind: super::Sound, _strength: f32) {}
 }
 
 pub use imp::*;
+
+/// Sounds the page synthesizes (web/index.html). The numbers are the wire
+/// values the page's `golf_page_sound` switches on.
+#[derive(Clone, Copy)]
+pub enum Sound {
+    /// Putter hits the ball; strength is the shot's power.
+    Putt = 1,
+    /// Ball hits the concrete edging; strength is how hard.
+    Wall = 2,
+    /// Ball drops into the cup.
+    Cup = 3,
+}
 
 #[cfg(test)]
 mod tests {
