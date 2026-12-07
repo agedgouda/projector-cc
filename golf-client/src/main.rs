@@ -366,6 +366,7 @@ impl Game {
         let (title, detail, good) = self.result_text(outcome);
         page::round_over(&page::round_json(
             self.hole_version,
+            self.sim.hole().par,
             &self.shots,
             outcome,
             &title,

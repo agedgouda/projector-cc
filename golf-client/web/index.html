@@ -42,73 +42,179 @@
     outline: none;
   }
 
-  /* Result and challenge screens, drawn over the game. */
+  /* Result and challenge screens: a score card laid over the game. */
   .sheet {
+    --paper: #f8f4e8;
+    --ink: #1f4d36;      /* the club green, printed */
+    --rule: rgba(31, 77, 54, 0.35);
+    --pen: #1d2f6f;      /* what the player writes in */
+    --red: #b3261e;
     position: fixed;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
-    background: rgba(15, 31, 23, 0.8);
-    color: #fff;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+    background: rgba(15, 31, 23, 0.72);
     font-family: "Plus Jakarta Sans Variable", system-ui, sans-serif;
     text-align: center;
     overflow-y: auto;
   }
   .sheet[hidden] { display: none; }
-  .panel {
+  .card {
     width: min(100%, 360px);
+    margin: auto;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 12px;
+    padding: 18px 18px 20px;
+    background: var(--paper);
+    color: var(--ink);
+    border-radius: 6px;
+    /* A printed border just inside the edge, like a real card. */
+    box-shadow: inset 0 0 0 6px var(--paper), inset 0 0 0 7.5px var(--rule),
+                0 18px 40px rgba(0, 0, 0, 0.45);
   }
   .sheet p { margin: 0; }
-  .eyebrow { font-size: 18px; color: rgba(255, 255, 255, 0.75); }
-  .sheet h1 {
-    margin: 0;
+  /* Filled in by hand. Devices' own handwriting fonts, so nothing to download. */
+  .hand {
+    font-family: "Bradley Hand", "Segoe Print", "Chalkboard SE", "Comic Sans MS", cursive;
+    font-weight: 700;
+    color: var(--pen);
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  .card-head img { width: 40px; height: 40px; }
+  .club {
     font-family: "Golf Serif", Georgia, serif;
     font-weight: 700;
-    font-size: clamp(40px, 13vw, 56px);
-    line-height: 1.05;
+    font-size: 22px;
+    line-height: 1.1;
   }
-  .sheet h1.good { color: #d6403a; }
-  .sheet h1.sentence { font-size: clamp(28px, 8vw, 36px); line-height: 1.15; }
-  .detail { font-size: 22px; color: rgba(255, 255, 255, 0.75); margin-bottom: 16px !important; }
-  label { font-size: 16px; color: rgba(255, 255, 255, 0.8); text-align: left; }
-  input {
-    font: inherit;
-    font-size: 18px; /* 16px or more, or iPhones zoom in on focus */
-    padding: 12px 14px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    background: rgba(255, 255, 255, 0.1);
+  .card-sub {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    opacity: 0.75;
+  }
+
+  /* Laid out like a printed card: a row each for Hole, Par and every
+     player, a column per hole, then Total. Thin green rules, double at top. */
+  .grid {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    border-top: 3px double var(--ink);
+  }
+  .grid th, .grid td {
+    border: 1px solid var(--ink);
+    height: 40px;
+    padding: 0 4px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .grid th[scope="row"] {
+    width: 34%;
+    padding-left: 8px;
+    text-align: left;
+    font-size: 16px;
+    font-weight: 800;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .grid .total { font-weight: 800; font-size: 15px; }
+  .grid td.hand { font-size: 24px; color: var(--pen); }
+  /* Golf's marks: circles under par, doubled for two or more. */
+  .mark {
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    box-sizing: border-box;
+    line-height: 1;
+  }
+  .mark.under, .mark.under2 { border: 2px solid var(--red); border-radius: 50%; color: var(--red); }
+  .mark.under2 { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--red); }
+
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    opacity: 0.75;
+  }
+  .eyebrow[hidden] { display: none; }
+  .sheet h1 { margin: 0; line-height: 1.05; }
+  .sheet h1.hand {
+    font-size: clamp(36px, 11vw, 46px);
+    transform: rotate(-3deg);
+    margin: 2px 0;
+  }
+  .sheet h1.good { color: var(--red); }
+  .sheet h1.sentence {
+    font-family: "Golf Serif", Georgia, serif;
+    font-size: clamp(26px, 7.5vw, 32px);
+    line-height: 1.15;
+  }
+  .detail { font-size: 17px; }
+
+  /* The challenge line: written on the card, opens an email. */
+  .grid .invite td { border: 0; height: 56px; text-align: center; padding: 0 10px; }
+  #invite {
+    display: inline-block;
+    padding: 8px 18px;
+    border-radius: 999px;
+    background: var(--ink);
     color: #fff;
-    outline-color: #d6403a;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-decoration: none;
   }
-  input[hidden] { display: none; }
+  #invite[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+  .sheet h1[hidden] { display: none; }
   button {
     font: inherit;
     font-weight: 700;
-    font-size: 20px;
-    padding: 14px;
+    font-size: 18px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 13px;
     border-radius: 999px;
     border: 0;
     cursor: pointer;
   }
   .primary { background: rgb(157, 43, 16); color: #fff; }
-  .secondary { background: transparent; color: #fff; border: 1.5px solid rgba(255, 255, 255, 0.6); }
-  .hint { font-size: 14px; color: #ffb4a8; text-align: left; }
-  .hint[hidden] { display: none; }
-  .status { min-height: 1.3em; font-size: 16px; color: rgba(255, 255, 255, 0.85); }
+  .secondary { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
+  #again { align-self: center; padding: 13px 44px; }
+  .status { min-height: 1.3em; font-size: 15px; }
 </style>
 </head>
 <body>
 <canvas id="glcanvas" tabindex="1"></canvas>
 
 <div id="intro" class="sheet" role="dialog" aria-modal="true" aria-labelledby="intro-title" hidden>
-  <div class="panel">
+  <div class="card">
+    <header class="card-head">
+      <img src="logo.png" alt="" width="40" height="40">
+      <div>
+        <p class="club">Projector Country Club</p>
+        <p class="card-sub">Official score card</p>
+      </div>
+    </header>
     <p class="eyebrow">You've been challenged</p>
     <h1 id="intro-title" class="sentence"></h1>
     <p class="detail">Drag back from the ball to aim, then let go.</p>
@@ -117,16 +223,26 @@
 </div>
 
 <div id="result" class="sheet" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
-  <div class="panel">
+  <div class="card">
+    <header class="card-head">
+      <img src="logo.png" alt="" width="40" height="40">
+      <div>
+        <p class="club">Projector Country Club</p>
+        <p class="card-sub">Official score card</p>
+      </div>
+    </header>
+    <!-- Rows for Hole, Par and each player, a column per hole; see drawGrid(). -->
+    <table class="grid">
+      <thead id="grid-head"></thead>
+      <tbody id="grid-body"></tbody>
+      <tfoot>
+        <tr class="invite">
+          <td id="invite-cell"><a id="invite" aria-disabled="true">Challenge a friend</a></td>
+        </tr>
+      </tfoot>
+    </table>
     <p id="result-eyebrow" class="eyebrow" hidden></p>
-    <h1 id="result-title"></h1>
-    <p id="result-detail" class="detail"></p>
-    <label for="name">Your name <span>(optional)</span></label>
-    <input id="name" maxlength="16" autocomplete="off" autocapitalize="words"
-           spellcheck="false" enterkeyhint="send">
-    <p id="name-hint" class="hint" hidden>Up to 16 letters, numbers, spaces or . _ -</p>
-    <button id="share" class="primary">Challenge a friend</button>
-    <input id="link" readonly hidden aria-label="Challenge link">
+    <h1 id="result-title" class="hand" hidden></h1>
     <p id="status" class="status" role="status"></p>
     <button id="again" class="secondary">Play again</button>
   </div>
@@ -138,7 +254,6 @@
   // over each finished round; this sends it to the server, which replays it
   // and signs a share link. Nothing is stored, here or on the server.
   const $ = (id) => document.getElementById(id);
-  const NAME_OK = /^[A-Za-z0-9 ._-]{1,16}$/;
 
   // Set by the server on challenge links (/c/TOKEN).
   const meta = document.querySelector('meta[name="golf-challenge"]');
@@ -150,7 +265,6 @@
 
   let round = null;   // the finished round from the game
   let roundId = 0;    // so answers for an old round are ignored
-  let links = new Map(); // name -> Promise of this round's share link
   let restart = 0;
 
   miniquad_add_plugin({
@@ -187,11 +301,43 @@
       noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
       const d = noise.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      decodeSamples();
     }
     if (audio.state !== "running") audio.resume();
   }
   for (const ev of ["pointerdown", "touchend", "mousedown", "keydown"]) {
     addEventListener(ev, unlockAudio, { capture: true, passive: true });
+  }
+
+  // Recorded putt, drop and wall knock (cut from CC0 Freesound clips; see
+  // golf-client/assets/sounds/README.md). Downloaded now, decoded once audio
+  // is allowed. Until then, or if they fail, the synthesized ones play.
+  const sampleBytes = Object.fromEntries(
+    ["putt", "cup", "wall"].map((n) => [
+      n,
+      fetch(`${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject())),
+    ]),
+  );
+  const samples = {};
+  function decodeSamples() {
+    for (const [name, bytes] of Object.entries(sampleBytes)) {
+      bytes
+        .then((b) => new Promise((ok, err) => audio.decodeAudioData(b, ok, err)))
+        .then((buf) => (samples[name] = buf))
+        .catch(() => {});
+    }
+  }
+
+  // Play a recording at a volume, with a slight random pitch change so
+  // repeats don't sound identical.
+  function sample(t, buf, volume, spread = 0.04) {
+    const src = audio.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = 1 + (Math.random() * 2 - 1) * spread;
+    const g = audio.createGain();
+    g.gain.value = volume;
+    src.connect(g).connect(audio.destination);
+    src.start(t);
   }
 
   // A sharp-attack envelope on a new gain node: peak at t, gone after decay.
@@ -268,21 +414,28 @@
     if (!audio || audio.state !== "running") return;
     const t = audio.currentTime + 0.005;
     const s = Math.min(Math.max(strength, 0), 1);
-    if (kind === 1) puttSound(t, s);
+    if (kind === 1) {
+      if (samples.putt) sample(t, samples.putt, 0.35 + 0.65 * s);
+      else puttSound(t, s);
+    }
     else if (kind === 2) {
       // Hitting a corner touches two walls a step apart: one knock.
       if (t - lastWall < 0.03) return;
       lastWall = t;
-      wallSound(t, s);
-    } else if (kind === 3) cupSound(t);
+      // Loudness follows how hard it hit; harder hits are a touch brighter.
+      if (samples.wall) sample(t, samples.wall, 0.12 + 0.88 * s, 0.03 + 0.05 * s);
+      else wallSound(t, s);
+    } else if (kind === 3) {
+      if (samples.cup) sample(t, samples.cup, 1, 0.02);
+      else cupSound(t);
+    }
   }
 
   // -- server -------------------------------------------------------------
 
-  async function verify(r, name, withChallenge) {
+  async function verify(r) {
     const body = { hole_version: r.hole_version, shots: r.shots };
-    if (name) body.nickname = name;
-    if (withChallenge && challenge) body.challenge = challenge.token;
+    if (challenge) body.challenge = challenge.token;
     const res = await fetch("verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -304,56 +457,32 @@
       : "Couldn't reach the server. Check your connection and try again.";
   }
 
-  function remember(name, request) {
-    const url = request.then((d) => d.url);
-    url.catch(() => links.delete(name));
-    links.set(name, url);
-  }
-
-  function linkFor(name) {
-    if (!links.has(name)) remember(name, verify(round, name, false));
-    return links.get(name);
-  }
-
   // -- result screen ------------------------------------------------------
-
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   function setStatus(text) {
     $("status").textContent = text;
   }
 
-  function cleanName() {
-    const name = $("name").value.trim();
-    const ok = name === "" || NAME_OK.test(name);
-    $("name-hint").hidden = ok;
-    return ok ? name : null;
-  }
+  const isAce = (r) => r.holed && r.strokes === 1;
 
   function showResult(r) {
     round = r;
     const id = ++roundId;
-    links = new Map();
+    // Only a hole in one gets its name written on the card.
     $("result-eyebrow").hidden = true;
     $("result-title").textContent = r.title;
     $("result-title").classList.toggle("good", r.good);
-    $("result-detail").textContent = r.detail;
-    const touch = matchMedia("(pointer: coarse)").matches;
-    $("share").textContent = touch
-      ? (challenge ? "Send it back" : "Challenge a friend")
-      : (challenge ? "Copy link to send back" : "Copy challenge link");
-    $("link").hidden = true;
+    $("result-title").hidden = !isAce(r);
+    fillCard(r);
+    setInvite(null);
     setStatus(challenge ? "Checking the result…" : "");
     $("result").hidden = false;
-    $("share").focus({ preventScroll: true });
 
-    const name = cleanName() || "";
-    const request = verify(r, name, true);
-    remember(name, request);
-    request.then(
+    verify(r).then(
       (data) => {
         if (id !== roundId) return;
         if (data.challenge) showVerdict(r, data.challenge);
+        setInvite(data.url);
         setStatus("");
       },
       (e) => {
@@ -363,15 +492,95 @@
     );
   }
 
+  // The challenge line opens an email with the link in it. Until the server
+  // has signed the link it is greyed out.
+  function setInvite(url) {
+    const a = $("invite");
+    a.textContent = challenge ? "Send a challenge back" : "Challenge a friend";
+    if (!url) {
+      a.removeAttribute("href");
+      a.setAttribute("aria-disabled", "true");
+      return;
+    }
+    const subject = "Minigolf at Projector Country Club";
+    const body = `${shareText(round)}\n\n${url}`;
+    a.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    a.removeAttribute("aria-disabled");
+  }
+
+  // Golf's scorecard mark for a score against par.
+  function markFor(strokes, par) {
+    const d = strokes - par;
+    if (strokes === 1 || d <= -2) return "under2";
+    if (d === -1) return "under";
+    return "";
+  }
+
+  // Players on the card: you, then the friend once a challenge is checked.
+  let players = [];
+
+  function cell(tag, text, cls) {
+    const c = document.createElement(tag);
+    if (text !== undefined) c.textContent = text;
+    if (cls) c.className = cls;
+    return c;
+  }
+
+  // Like a printed card: rows for Hole, Par, then each player; a column per
+  // hole and a Total column. The game has one hole for now.
+  function drawGrid(r) {
+    const holes = [{ number: 1, par: r.par }];
+    const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+    const row = (label, cells, totalCell) => {
+      const tr = document.createElement("tr");
+      const th = cell("th", label);
+      th.scope = "row";
+      tr.append(th, ...cells, totalCell);
+      return tr;
+    };
+
+    const head = row(
+      "Hole",
+      holes.map((h) => cell("th", h.number)),
+      cell("th", "Total", "total"),
+    );
+    head.querySelectorAll("th:not([scope=row])").forEach((th) => (th.scope = "col"));
+    const par = row(
+      "Par",
+      holes.map((h) => cell("td", h.par)),
+      cell("td", sum(holes.map((h) => h.par)), "total"),
+    );
+    const people = players.map((p) =>
+      row(
+        p.name,
+        holes.map((h, i) => {
+          const td = cell("td", undefined, "hand");
+          td.append(cell("span", p.strokes[i], `mark ${markFor(p.strokes[i], h.par)}`));
+          return td;
+        }),
+        cell("td", sum(p.strokes), "hand"),
+      ),
+    );
+    $("grid-head").replaceChildren(head);
+    $("grid-body").replaceChildren(par, ...people);
+    $("invite-cell").colSpan = holes.length + 2;
+  }
+
+  function fillCard(r) {
+    players = [{ name: "You", strokes: [r.strokes] }];
+    drawGrid(r);
+  }
+
   function showVerdict(r, c) {
     const them = c.their_nickname || "Your friend";
     const title = { win: "You win!", lose: `${them} wins`, draw: "It's a draw" }[c.result];
     $("result-eyebrow").textContent = r.title;
-    $("result-eyebrow").hidden = false;
+    $("result-eyebrow").hidden = !isAce(r);
     $("result-title").textContent = title;
+    $("result-title").hidden = false;
     $("result-title").classList.toggle("good", c.result === "win");
-    $("result-detail").textContent =
-      `You ${plural(r.strokes, "stroke")} · ${them} ${plural(c.their_strokes, "stroke")}`;
+    players.push({ name: c.their_nickname || "Friend", strokes: [c.their_strokes] });
+    drawGrid(r);
   }
 
   function shareText(r) {
@@ -381,61 +590,6 @@
     return `I scored ${r.strokes} ${where}. Can you beat that?`;
   }
 
-  async function share() {
-    const name = cleanName();
-    if (name === null || !round) return;
-    const id = roundId;
-    $("link").hidden = true;
-    setStatus("");
-    let url;
-    try {
-      url = await linkFor(name);
-    } catch (e) {
-      setStatus(failure(e));
-      return;
-    }
-    if (id !== roundId) return;
-    const text = shareText(round);
-    // Phones and tablets get the share sheet. Computers copy the link: their
-    // share menus are slow to open and rarely how people send a link.
-    const touch = matchMedia("(pointer: coarse)").matches;
-    if (touch && navigator.share) {
-      try {
-        await navigator.share({ text, url });
-        return;
-      } catch (e) {
-        if (e.name === "AbortError") return; // closed the share sheet
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-      $("link").value = url;
-      $("link").hidden = false;
-      setStatus("Link copied. Send it to a friend.");
-    } catch {
-      $("link").value = url;
-      $("link").hidden = false;
-      $("link").select();
-      setStatus("Copy this link and send it to a friend.");
-    }
-  }
-
-  let typing = 0;
-  $("name").addEventListener("input", () => {
-    clearTimeout(typing);
-    // Get the link with the new name ready while they finish typing, so
-    // Share opens straight away.
-    typing = setTimeout(() => {
-      const name = cleanName();
-      if (name !== null && round) linkFor(name).catch(() => {});
-    }, 400);
-  });
-  $("name").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") share();
-  });
-  // The game's JS swallows paste events page-wide; let the name box have them.
-  $("name").addEventListener("paste", (e) => e.stopPropagation());
-  $("share").addEventListener("click", share);
   $("again").addEventListener("click", () => {
     $("result").hidden = true;
     round = null;
@@ -479,7 +633,6 @@
     load("golf-client.wasm");
     // Fetch the result screen's fonts now, so they're ready when it shows.
     document.fonts.load('400 20px "Plus Jakarta Sans Variable"');
-    document.fonts.load('700 20px "Golf Serif"');
   })();
 </script>
 </body>

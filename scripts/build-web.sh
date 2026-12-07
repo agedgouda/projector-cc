@@ -18,6 +18,10 @@ cp "$mq_dir/js/mq_js_bundle.js" dist/
 cp target/wasm32-unknown-unknown/web/golf-client.wasm dist/
 # The course photo is already compressed; it is not brotli'd below.
 cp golf-client/assets/hole.webp dist/
+# Recorded putt, cup drop and wall knock, already compressed (MP3).
+cp golf-client/assets/sounds/{putt,cup,wall}.mp3 dist/
+# Club logo for the score card's header.
+cp golf-client/assets/logo.png dist/
 # Link-preview picture for the server's challenge pages.
 cp golf-client/assets/og.png dist/
 # Fonts for the page's result screen: serif headings, sans body text.

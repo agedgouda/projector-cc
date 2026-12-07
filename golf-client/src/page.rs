@@ -7,6 +7,7 @@
 /// replay, plus the score text the game already shows elsewhere.
 pub fn round_json(
     hole_version: u8,
+    par: u8,
     shots: &[golf_core::Shot],
     outcome: golf_core::Outcome,
     title: &str,
@@ -18,7 +19,7 @@ pub fn round_json(
         .map(|s| format!("[{},{}]", s.angle, s.power))
         .collect();
     format!(
-        r#"{{"hole_version":{hole_version},"shots":[{}],"strokes":{},"holed":{},"title":"{}","detail":"{}","good":{good}}}"#,
+        r#"{{"hole_version":{hole_version},"par":{par},"shots":[{}],"strokes":{},"holed":{},"title":"{}","detail":"{}","good":{good}}}"#,
         shots.join(","),
         outcome.strokes,
         outcome.holed,
@@ -115,6 +116,7 @@ mod tests {
     fn round_json_matches_the_server_request() {
         let json = round_json(
             1,
+            2,
             &[Shot::new(3072, 120), Shot::new(2203, 202)],
             Outcome {
                 strokes: 2,
@@ -126,7 +128,7 @@ mod tests {
         );
         assert_eq!(
             json,
-            r#"{"hole_version":1,"shots":[[3072,120],[2203,202]],"strokes":2,"holed":true,"title":"Par","detail":"2 strokes - par 2","good":true}"#
+            r#"{"hole_version":1,"par":2,"shots":[[3072,120],[2203,202]],"strokes":2,"holed":true,"title":"Par","detail":"2 strokes - par 2","good":true}"#
         );
     }
 }
