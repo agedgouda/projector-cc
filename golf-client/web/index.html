@@ -303,17 +303,17 @@
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       decodeSamples();
     }
-    if (audio.state !== "running") audio.resume();
+    if (audio.state !== "running") audio.resume().then(tryClap, () => {});
   }
   for (const ev of ["pointerdown", "touchend", "mousedown", "keydown"]) {
     addEventListener(ev, unlockAudio, { capture: true, passive: true });
   }
 
-  // Recorded putt, drop and wall knock (cut from CC0 Freesound clips; see
+  // Recorded putt, drop, wall knock, clapping, applause and aww (CC0 Freesound; see
   // golf-client/assets/sounds/README.md). Downloaded now, decoded once audio
   // is allowed. Until then, or if they fail, the synthesized ones play.
   const sampleBytes = Object.fromEntries(
-    ["putt", "cup", "wall"].map((n) => [
+    ["putt", "cup", "wall", "clap", "applause", "aww"].map((n) => [
       n,
       fetch(`${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject())),
     ]),
@@ -323,7 +323,10 @@
     for (const [name, bytes] of Object.entries(sampleBytes)) {
       bytes
         .then((b) => new Promise((ok, err) => audio.decodeAudioData(b, ok, err)))
-        .then((buf) => (samples[name] = buf))
+        .then((buf) => {
+          samples[name] = buf;
+          tryClap();
+        })
         .catch(() => {});
     }
   }
@@ -409,12 +412,35 @@
     }
   }
 
+  // Applause as a round starts. Browsers only allow sound after a tap, so on
+  // a first visit it waits for the first tap on the page, and is dropped if
+  // the first putt comes before it can play.
+  let clapPending = false;
+  function welcome() {
+    clapPending = true;
+    tryClap();
+  }
+  function tryClap() {
+    if (!clapPending || !audio || audio.state !== "running" || !samples.clap) return;
+    clapPending = false;
+    sample(audio.currentTime + 0.01, samples.clap, 0.6, 0.02);
+  }
+
+  // As the score card comes up: applause for par or better, an "aww" for
+  // anything worse (out of strokes included).
+  function crowd(good) {
+    const buf = good ? samples.applause : samples.aww;
+    if (!audio || audio.state !== "running" || !buf) return;
+    sample(audio.currentTime + 0.05, buf, 0.8, 0.02);
+  }
+
   let lastWall = 0;
   function playSound(kind, strength) {
     if (!audio || audio.state !== "running") return;
     const t = audio.currentTime + 0.005;
     const s = Math.min(Math.max(strength, 0), 1);
     if (kind === 1) {
+      clapPending = false; // the round is under way; too late to welcome
       if (samples.putt) sample(t, samples.putt, 0.35 + 0.65 * s);
       else puttSound(t, s);
     }
@@ -474,6 +500,7 @@
     $("result-title").classList.toggle("good", r.good);
     $("result-title").hidden = !isAce(r);
     fillCard(r);
+    crowd(r.good);
     setInvite(null);
     setStatus(challenge ? "Checking the result…" : "");
     $("result").hidden = false;
@@ -595,8 +622,11 @@
     round = null;
     roundId++;
     restart = 1;
+    welcome();
     $("glcanvas").focus();
   });
+
+  welcome();
 
   if (challenge) {
     $("intro-title").textContent = challenge.title;
