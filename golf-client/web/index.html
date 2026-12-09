@@ -285,6 +285,17 @@
     },
   });
 
+  // -- aiming -------------------------------------------------------------
+  // The game hears the mouse only over the canvas, so a pull-back that ends
+  // outside the window was never released and the putt started over. The
+  // ball starts near the bottom, so pulling back often goes that far.
+  // Capturing the pointer while the button is down keeps every move and the
+  // release coming to the canvas, wherever the mouse goes. (Touches already
+  // stay with the canvas.)
+  $("glcanvas").addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") $("glcanvas").setPointerCapture(e.pointerId);
+  });
+
   // -- sound --------------------------------------------------------------
   // Synthesized with Web Audio, so there are no sound files to download.
   // Browsers only allow audio after a tap or key, so the context is made or
