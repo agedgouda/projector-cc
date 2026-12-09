@@ -10,11 +10,11 @@ pub struct Card {
     pub url: String,
 }
 
-const DESCRIPTION: &str = "One hole of minigolf. Play it, then send the link to a friend to see who wins. No sign-up, nothing stored.";
+const DESCRIPTION: &str = "Minigolf at Projector Country Club. Play the course, then send the link to a friend to see who wins. No sign-up, nothing stored.";
 
 pub fn home_card(public_url: &str) -> Card {
     Card {
-        title: "Minigolf: one hole, one challenge".to_owned(),
+        title: "Minigolf: play a round, send a challenge".to_owned(),
         description: DESCRIPTION.to_owned(),
         url: format!("{public_url}/"),
     }
@@ -22,13 +22,16 @@ pub fn home_card(public_url: &str) -> Card {
 
 pub fn challenge_card(public_url: &str, token: &str, round: &Round) -> Card {
     let who = round.nickname.as_deref().unwrap_or("A friend");
-    let n = round.outcome.strokes;
-    let title = if !round.outcome.holed {
+    let n = round.strokes();
+    let one_hole = round.outcomes.len() == 1;
+    let title = if !round.holed() {
         format!("{who} scored {n}. Can you beat that?")
-    } else if n == 1 {
+    } else if one_hole && n == 1 {
         format!("{who} got a hole in one. Can you match it?")
-    } else {
+    } else if one_hole {
         format!("{who} holed it in {n} strokes. Can you beat that?")
+    } else {
+        format!("{who} went round in {n} strokes. Can you beat that?")
     };
     Card {
         title,
@@ -48,10 +51,10 @@ pub fn base_path(public_url: &str) -> String {
 /// `index.html` with a `<base>` so its files load from the right place on
 /// any page (including `/c/TOKEN`, and when the site lives under a path),
 /// plus the card's tags (and the challenge token, for the game).
-/// For a challenge page: the token, and the hole it was played on.
+/// For a challenge page: the token, and the course it was played on.
 pub struct Challenge<'a> {
     pub token: &'a str,
-    pub hole_version: u8,
+    pub course_version: u8,
 }
 
 pub fn render(
@@ -81,9 +84,9 @@ pub fn render(
     );
     if let Some(c) = challenge {
         tags.push_str(&format!(
-            "<meta name=\"golf-challenge\" content=\"{}\" data-hole=\"{}\">\n",
+            "<meta name=\"golf-challenge\" content=\"{}\" data-course=\"{}\">\n",
             escape(c.token),
-            c.hole_version
+            c.course_version
         ));
     }
     let with_title = index_html.replacen(
@@ -121,17 +124,21 @@ mod tests {
 
     #[test]
     fn challenge_card_names_the_score() {
-        let round = Round::play(
-            1,
-            vec![Shot::new(3072, 120), Shot::new(2203, 202)],
-            Some("Sam"),
-        )
-        .unwrap();
+        let two = vec![Shot::new(3072, 120), Shot::new(2203, 202)];
+        let mill = vec![Shot::timed(3100, 160, 120)];
+        let round = Round::play(2, vec![two.clone(), mill], Some("Sam")).unwrap();
         let card = challenge_card("https://golf.example", "TOKEN", &round);
-        assert_eq!(card.title, "Sam holed it in 2 strokes. Can you beat that?");
+        assert_eq!(
+            card.title,
+            "Sam went round in 3 strokes. Can you beat that?"
+        );
         assert_eq!(card.url, "https://golf.example/c/TOKEN");
 
-        let ace = Round::play(1, vec![Shot::new(3219, 230)], None).unwrap();
+        // Old one-hole links read as they always did.
+        let old = Round::play(1, vec![two], Some("Sam")).unwrap();
+        let card = challenge_card("https://golf.example", "T", &old);
+        assert_eq!(card.title, "Sam holed it in 2 strokes. Can you beat that?");
+        let ace = Round::play(1, vec![vec![Shot::new(3219, 230)]], None).unwrap();
         let card = challenge_card("https://golf.example", "T", &ace);
         assert_eq!(card.title, "A friend got a hole in one. Can you match it?");
     }
@@ -141,14 +148,14 @@ mod tests {
         let card = home_card("https://golf.example");
         let challenge = Challenge {
             token: "abc_-1",
-            hole_version: 1,
+            course_version: 2,
         };
         let html = render(INDEX, "https://golf.example", &card, Some(challenge));
         assert!(
             html.contains(r#"<meta property="og:image" content="https://golf.example/og.png">"#)
         );
-        assert!(html.contains(r#"<meta name="golf-challenge" content="abc_-1" data-hole="1">"#));
-        assert!(html.contains("<title>Minigolf: one hole, one challenge</title>"));
+        assert!(html.contains(r#"<meta name="golf-challenge" content="abc_-1" data-course="2">"#));
+        assert!(html.contains("<title>Minigolf: play a round, send a challenge</title>"));
         assert!(html.find("og:title").unwrap() < html.find("</head>").unwrap());
     }
 

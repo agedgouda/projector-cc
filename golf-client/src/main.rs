@@ -8,7 +8,7 @@
 mod course;
 mod page;
 
-use course::{Course, WALL_THICKNESS};
+use course::{Scenery, WALL_THICKNESS};
 use golf_core::{self as golf, Outcome, Phase, Shot, Sim, StepEvent};
 use macroquad::prelude::*;
 
@@ -25,6 +25,10 @@ const WALL_SOUND_MIN: f64 = 20.0;
 const WALL_SOUND_MAX: f64 = 900.0;
 /// Pause after the round ends before the result screen, so the drop is seen.
 const RESULT_DELAY: f64 = 0.6;
+/// Pause after a hole that isn't the last, before the next one appears.
+const NEXT_HOLE_DELAY: f64 = 1.4;
+/// How long the "Hole 2" banner shows at the start of a hole.
+const BANNER_TIME: f64 = 1.6;
 
 const SCREEN_MARGIN: f32 = 12.0;
 const HUD_HEIGHT: f32 = 44.0;
@@ -176,11 +180,36 @@ fn score_name(par: u8, o: Outcome) -> String {
     }
 }
 
-fn plural(n: u8, word: &str) -> String {
+fn plural(n: u32, word: &str) -> String {
     if n == 1 {
         format!("1 {word}")
     } else {
         format!("{n} {word}s")
+    }
+}
+
+/// Headline for a finished round. A one-hole course keeps golf's names
+/// ("Birdie!"); over several holes the total is against par.
+fn round_title(pars: &[u8], outcomes: &[Outcome]) -> String {
+    if let ([par], [o]) = (pars, outcomes) {
+        return score_name(*par, *o);
+    }
+    if outcomes.iter().any(|o| !o.holed) {
+        return "Out of strokes".to_owned();
+    }
+    let aces = outcomes.iter().filter(|o| o.strokes == 1).count();
+    if aces == 1 {
+        return "Hole in one!".to_owned();
+    }
+    if aces > 1 {
+        return format!("{aces} holes in one!");
+    }
+    let par: i32 = pars.iter().map(|&p| p as i32).sum();
+    let strokes: i32 = outcomes.iter().map(|o| o.strokes as i32).sum();
+    match strokes - par {
+        0 => "Even par".to_owned(),
+        d if d < 0 => format!("{} under par", -d),
+        d => format!("{d} over par"),
     }
 }
 
@@ -243,40 +272,61 @@ fn draw_centered(font: &Font, text: &str, y: f32, size: f32, color: Color) {
 // Game
 
 struct Game {
-    hole_version: u8,
+    course: &'static golf::Course,
+    /// Index of the hole being played.
+    hole: usize,
     sim: Sim,
-    shots: Vec<Shot>,
+    /// Shots so far, one list per hole started.
+    shots: Vec<Vec<Shot>>,
+    /// Results of the holes finished.
+    outcomes: Vec<Outcome>,
     accumulator: f32,
+    /// Real time not yet turned into windmill steps between shots.
+    idle_accumulator: f32,
     drag_start: Option<P>,
-    finished_at: Option<f64>,
+    /// When the current hole ended.
+    hole_done_at: Option<f64>,
+    /// When the current hole started, for its banner.
+    hole_started_at: f64,
     /// The page has been given this round.
     reported: bool,
 }
 
 impl Game {
-    /// A round on the given hole, or the latest if this build doesn't have it.
-    fn new(hole_version: u8) -> Self {
-        let hole = golf::hole(hole_version)
-            .or_else(|| golf::hole(golf::LATEST_HOLE))
-            .expect("latest hole exists");
+    /// A round of the given course, or the latest if this build doesn't have it.
+    fn new(course_version: u8) -> Self {
+        let course = golf::course(course_version)
+            .or_else(|| golf::course(golf::LATEST_COURSE))
+            .expect("latest course exists");
         Self {
-            hole_version: hole.version,
-            sim: Sim::new(hole),
-            shots: Vec::new(),
+            course,
+            hole: 0,
+            sim: Sim::new(course.holes[0]),
+            shots: vec![Vec::new()],
+            outcomes: Vec::new(),
             accumulator: 0.0,
+            idle_accumulator: 0.0,
             drag_start: None,
-            finished_at: None,
+            hole_done_at: None,
+            hole_started_at: get_time(),
             reported: false,
         }
     }
 
     fn restart(&mut self) {
-        *self = Game::new(self.hole_version);
+        *self = Game::new(self.course.version);
+    }
+
+    fn last_hole(&self) -> bool {
+        self.hole + 1 == self.course.holes.len()
+    }
+
+    fn since_hole_done(&self) -> Option<f64> {
+        self.hole_done_at.map(|t| get_time() - t)
     }
 
     fn showing_result(&self) -> bool {
-        self.finished_at
-            .is_some_and(|t| get_time() - t >= RESULT_DELAY)
+        self.last_hole() && self.since_hole_done().is_some_and(|t| t >= RESULT_DELAY)
     }
 
     fn update(&mut self, view: &View, dt: f32) {
@@ -289,11 +339,19 @@ impl Game {
         }
 
         match self.sim.phase() {
-            Phase::Ready => self.handle_aim(view),
+            Phase::Ready => {
+                self.turn_windmill(dt);
+                self.handle_aim(view);
+            }
             Phase::Rolling => self.advance(dt),
             Phase::Holed | Phase::OutOfStrokes => {
-                self.finish_once();
-                if self.showing_result() {
+                self.turn_windmill(dt);
+                self.finish_hole_once();
+                if !self.last_hole() {
+                    if self.since_hole_done().is_some_and(|t| t >= NEXT_HOLE_DELAY) {
+                        self.next_hole();
+                    }
+                } else if self.showing_result() {
                     self.report_once();
                     // Native: tap to play again. On the web the page's
                     // "Play again" button does it (see take_restart).
@@ -302,6 +360,21 @@ impl Game {
                     }
                 }
             }
+        }
+    }
+
+    /// Keep the windmill turning in real time while the ball is still.
+    fn turn_windmill(&mut self, dt: f32) {
+        self.idle_accumulator += dt;
+        let dt_step = golf::DT as f32;
+        let mut n = 0;
+        while self.idle_accumulator >= dt_step && n < MAX_STEPS_PER_FRAME {
+            self.idle_accumulator -= dt_step;
+            self.sim.idle();
+            n += 1;
+        }
+        if n == MAX_STEPS_PER_FRAME {
+            self.idle_accumulator = 0.0;
         }
     }
 
@@ -314,9 +387,11 @@ impl Game {
             && let Some(start) = self.drag_start.take()
             && let Some((shot, frac)) = drag_to_shot(start, mouse_position(), view.scale)
         {
+            // Record where the sails are, so the server sees the same timing.
+            let shot = Shot::timed(shot.angle, shot.power, self.sim.tick() as u16);
             self.sim.shoot(shot).expect("ball is ready");
             page::sound(page::Sound::Putt, frac);
-            self.shots.push(shot);
+            self.shots[self.hole].push(shot);
             self.accumulator = 0.0;
         }
     }
@@ -335,11 +410,16 @@ impl Game {
             if impact > WALL_SOUND_MIN {
                 page::sound(page::Sound::Wall, (impact / WALL_SOUND_MAX).min(1.0) as f32);
             }
+            let blade = self.sim.last_blade_impact();
+            if blade > WALL_SOUND_MIN {
+                page::sound(page::Sound::Blade, (blade / WALL_SOUND_MAX).min(1.0) as f32);
+            }
             if event == StepEvent::Holed {
                 page::sound(page::Sound::Cup, 1.0);
             }
             if event != StepEvent::Rolling {
                 self.accumulator = 0.0;
+                self.idle_accumulator = 0.0;
                 break;
             }
         }
@@ -349,11 +429,29 @@ impl Game {
         }
     }
 
-    /// Mark the end time, so the drop is seen before the result shows.
-    fn finish_once(&mut self) {
-        if self.finished_at.is_none() {
-            self.finished_at = Some(get_time());
+    /// Record the hole's result and when it ended, so the drop is seen
+    /// before the next hole or the result.
+    fn finish_hole_once(&mut self) {
+        if self.hole_done_at.is_none() {
+            self.hole_done_at = Some(get_time());
+            self.outcomes
+                .push(self.sim.outcome().expect("hole is over"));
         }
+    }
+
+    fn next_hole(&mut self) {
+        self.hole += 1;
+        self.sim = Sim::new(self.course.holes[self.hole]);
+        self.shots.push(Vec::new());
+        self.drag_start = None;
+        self.hole_done_at = None;
+        self.hole_started_at = get_time();
+        self.accumulator = 0.0;
+        self.idle_accumulator = 0.0;
+    }
+
+    fn pars(&self) -> Vec<u8> {
+        self.course.holes.iter().map(|h| h.par).collect()
     }
 
     /// Hand the finished round to the page, which sends it to the server.
@@ -362,13 +460,22 @@ impl Game {
             return;
         }
         self.reported = true;
-        let outcome = self.sim.outcome().expect("round is over");
-        let (title, detail, good) = self.result_text(outcome);
+        let (title, detail, good) = self.result_text();
+        let holes: Vec<page::HoleResult> = self
+            .course
+            .holes
+            .iter()
+            .zip(&self.shots)
+            .zip(&self.outcomes)
+            .map(|((h, shots), &outcome)| page::HoleResult {
+                par: h.par,
+                shots,
+                outcome,
+            })
+            .collect();
         page::round_over(&page::round_json(
-            self.hole_version,
-            self.sim.hole().par,
-            &self.shots,
-            outcome,
+            self.course.version,
+            &holes,
             &title,
             &detail,
             good,
@@ -376,25 +483,30 @@ impl Game {
     }
 
     /// Headline, score line, and whether it's a good score (par or better).
-    fn result_text(&self, outcome: Outcome) -> (String, String, bool) {
-        let par = self.sim.hole().par;
-        let title = score_name(par, outcome);
-        let detail = if outcome.holed {
-            format!("{} - par {par}", plural(outcome.strokes, "stroke"))
+    fn result_text(&self) -> (String, String, bool) {
+        let par = self.course.par();
+        let strokes: u32 = self.outcomes.iter().map(|o| o.strokes as u32).sum();
+        let holed = self.outcomes.iter().all(|o| o.holed);
+        let title = round_title(&self.pars(), &self.outcomes);
+        let detail = if holed {
+            format!("{} - par {par}", plural(strokes, "stroke"))
         } else {
-            format!("Scored {}", outcome.strokes)
+            format!("Scored {strokes}")
         };
-        (title, detail, outcome.holed && outcome.strokes <= par)
+        (title, detail, holed && strokes <= par)
     }
 
     // -- drawing -----------------------------------------------------------
 
-    fn draw(&self, view: &View, fonts: &Fonts, course: &Course) {
+    fn draw(&self, view: &View, fonts: &Fonts, scenery: &Scenery) {
         clear_background(BG);
-        course.draw(view);
+        let hole = self.sim.hole();
+        scenery.draw_ground(view, hole);
         self.draw_ball(view);
+        scenery.draw_over(view, hole, self.sim.tick());
         self.draw_aim(view);
         self.draw_hud(view, fonts);
+        self.draw_banner(view, fonts);
         // On the web the page draws the result over the game.
         if self.showing_result() && !page::HAS_PAGE {
             self.draw_result(view, fonts);
@@ -458,7 +570,11 @@ impl Game {
         );
         let size = 24.0 * view.ui;
         let y = SCREEN_MARGIN + size * 0.95;
-        let par = format!("Par {}", self.sim.hole().par);
+        let par = if self.course.holes.len() > 1 {
+            format!("Hole {}  Par {}", self.hole + 1, self.sim.hole().par)
+        } else {
+            format!("Par {}", self.sim.hole().par)
+        };
         draw_label(&fonts.regular, &par, SCREEN_MARGIN + 4.0, y, size, HUD_DIM);
         let strokes = format!("Strokes {}", self.sim.strokes());
         let strokes_w = text_width(&fonts.bold, &strokes, size);
@@ -488,11 +604,49 @@ impl Game {
         );
     }
 
-    fn draw_result(&self, view: &View, fonts: &Fonts) {
-        let Some(outcome) = self.sim.outcome() else {
+    /// "Hole 2 / Par 2" across the middle as each hole of a longer course
+    /// starts, fading out.
+    fn draw_banner(&self, view: &View, fonts: &Fonts) {
+        if self.course.holes.len() < 2 {
             return;
-        };
-        let (title, detail, good) = self.result_text(outcome);
+        }
+        let t = get_time() - self.hole_started_at;
+        if t >= BANNER_TIME {
+            return;
+        }
+        let fade = (((BANNER_TIME - t) / 0.4).min(1.0)) as f32;
+        let ui = view.ui;
+        let cy = screen_height() * 0.45;
+        draw_rectangle(
+            0.0,
+            cy - 56.0 * ui,
+            screen_width(),
+            92.0 * ui,
+            Color::new(0.0, 0.0, 0.0, 0.45 * fade),
+        );
+        let title = format!("Hole {}", self.hole + 1);
+        draw_centered(
+            &fonts.bold,
+            &title,
+            cy,
+            46.0 * ui,
+            Color { a: fade, ..WHITE },
+        );
+        let par = format!("Par {}", self.sim.hole().par);
+        draw_centered(
+            &fonts.regular,
+            &par,
+            cy + 28.0 * ui,
+            22.0 * ui,
+            Color {
+                a: 0.8 * fade,
+                ..WHITE
+            },
+        );
+    }
+
+    fn draw_result(&self, view: &View, fonts: &Fonts) {
+        let (title, detail, good) = self.result_text();
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), OVERLAY);
 
         let ui = view.ui;
@@ -513,13 +667,13 @@ impl Game {
 #[macroquad::main(window_conf)]
 async fn main() {
     let fonts = Fonts::load();
-    let course = Course::new();
-    let mut game = Game::new(page::challenge_hole().unwrap_or(golf::LATEST_HOLE));
+    let scenery = Scenery::new();
+    let mut game = Game::new(page::challenge_course().unwrap_or(golf::LATEST_COURSE));
     loop {
         // Refit every frame so window resizes and phone rotation just work.
         let view = View::fit(game.sim.hole());
         game.update(&view, get_frame_time());
-        game.draw(&view, &fonts, &course);
+        game.draw(&view, &fonts, &scenery);
         next_frame().await;
     }
 }
@@ -583,5 +737,32 @@ mod tests {
         assert_eq!(score_name(3, o(2, true)), "Birdie!");
         assert_eq!(score_name(2, o(7, true)), "+5");
         assert_eq!(score_name(2, o(11, false)), "Out of strokes");
+    }
+
+    #[test]
+    fn round_titles() {
+        let o = |strokes, holed| Outcome { strokes, holed };
+        assert_eq!(round_title(&[2], &[o(3, true)]), "Bogey");
+        assert_eq!(round_title(&[2, 2], &[o(2, true), o(2, true)]), "Even par");
+        assert_eq!(
+            round_title(&[2, 2], &[o(2, true), o(4, true)]),
+            "2 over par"
+        );
+        assert_eq!(
+            round_title(&[2, 3], &[o(2, true), o(2, true)]),
+            "1 under par"
+        );
+        assert_eq!(
+            round_title(&[2, 2], &[o(1, true), o(3, true)]),
+            "Hole in one!"
+        );
+        assert_eq!(
+            round_title(&[2, 2], &[o(1, true), o(1, true)]),
+            "2 holes in one!"
+        );
+        assert_eq!(
+            round_title(&[2, 2], &[o(1, true), o(11, false)]),
+            "Out of strokes"
+        );
     }
 }

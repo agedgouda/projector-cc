@@ -259,7 +259,7 @@
   const meta = document.querySelector('meta[name="golf-challenge"]');
   const challenge = meta && {
     token: meta.content,
-    hole: Number(meta.dataset.hole) || 0,
+    course: Number(meta.dataset.course) || 0,
     title: document.title,
   };
 
@@ -271,7 +271,7 @@
     name: "golf_page",
     version: 1,
     register_plugin: (importObject) => {
-      importObject.env.golf_page_hole_version = () => (challenge ? challenge.hole : 0);
+      importObject.env.golf_page_course_version = () => (challenge ? challenge.course : 0);
       importObject.env.golf_page_round_over = (ptr, len) => {
         const bytes = new Uint8Array(wasm_memory.buffer, ptr, len);
         showResult(JSON.parse(new TextDecoder().decode(bytes)));
@@ -403,6 +403,16 @@
     tone(t, 210, 160, 0.3 * v, 0.06);
   }
 
+  // Ball on a windmill sail: a hollow wooden knock, lower and rounder than
+  // the putter or the concrete.
+  function bladeSound(t, s) {
+    const v = 0.15 + 0.75 * s;
+    click(t, 900 + 400 * s, 2, 0.5 * v, 0.03);
+    tone(t, 330, 260, 0.55 * v, 0.09, "triangle");
+    tone(t, 165, 130, 0.45 * v, 0.12);
+    tone(t + 0.004, 660, 600, 0.12 * v, 0.05);
+  }
+
   // Into the cup: a short fall, a hollow clunk on the bottom, then a few
   // ever smaller, quicker bounces rattling in the plastic cup.
   function cupSound(t) {
@@ -446,6 +456,7 @@
   }
 
   let lastWall = 0;
+  let lastBlade = 0;
   function playSound(kind, strength) {
     if (!audio || audio.state !== "running") return;
     const t = audio.currentTime + 0.005;
@@ -462,6 +473,11 @@
       // Loudness follows how hard it hit; harder hits are a touch brighter.
       if (samples.wall) sample(t, samples.wall, 0.12 + 0.88 * s, 0.03 + 0.05 * s);
       else wallSound(t, s);
+    } else if (kind === 4) {
+      // Same corner rule as the walls: one knock per hit.
+      if (t - lastBlade < 0.05) return;
+      lastBlade = t;
+      bladeSound(t, s);
     } else if (kind === 3) {
       if (samples.cup) sample(t, samples.cup, 1, 0.02);
       else cupSound(t);
@@ -471,7 +487,7 @@
   // -- server -------------------------------------------------------------
 
   async function verify(r) {
-    const body = { hole_version: r.hole_version, shots: r.shots };
+    const body = { course_version: r.course_version, holes: r.holes.map((h) => h.shots) };
     if (challenge) body.challenge = challenge.token;
     const res = await fetch("verify", {
       method: "POST",
@@ -500,7 +516,8 @@
     $("status").textContent = text;
   }
 
-  const isAce = (r) => r.holed && r.strokes === 1;
+  // A hole in one on any hole of the round.
+  const isAce = (r) => r.holes.some((h) => h.holed && h.strokes === 1);
 
   function showResult(r) {
     round = r;
@@ -565,9 +582,9 @@
   }
 
   // Like a printed card: rows for Hole, Par, then each player; a column per
-  // hole and a Total column. The game has one hole for now.
+  // hole and a Total column.
   function drawGrid(r) {
-    const holes = [{ number: 1, par: r.par }];
+    const holes = r.holes.map((h, i) => ({ number: i + 1, par: h.par }));
     const sum = (xs) => xs.reduce((a, b) => a + b, 0);
     const row = (label, cells, totalCell) => {
       const tr = document.createElement("tr");
@@ -605,7 +622,7 @@
   }
 
   function fillCard(r) {
-    players = [{ name: "You", strokes: [r.strokes] }];
+    players = [{ name: "You", strokes: r.holes.map((h) => h.strokes) }];
     drawGrid(r);
   }
 
@@ -617,15 +634,18 @@
     $("result-title").textContent = title;
     $("result-title").hidden = false;
     $("result-title").classList.toggle("good", c.result === "win");
-    players.push({ name: c.their_nickname || "Friend", strokes: [c.their_strokes] });
+    players.push({ name: c.their_nickname || "Friend", strokes: c.their_hole_strokes });
     drawGrid(r);
   }
 
   function shareText(r) {
     const where = "at Projector Country Club";
-    if (r.holed && r.strokes === 1) return `I got a hole in one ${where}. Can you match it?`;
-    if (r.holed) return `I holed it in ${r.strokes} ${where}. Can you beat that?`;
-    return `I scored ${r.strokes} ${where}. Can you beat that?`;
+    const oneHole = r.holes.length === 1;
+    if (!r.holed) return `I scored ${r.strokes} ${where}. Can you beat that?`;
+    if (oneHole && r.strokes === 1) return `I got a hole in one ${where}. Can you match it?`;
+    if (oneHole) return `I holed it in ${r.strokes} ${where}. Can you beat that?`;
+    const ace = isAce(r) ? ", with a hole in one," : "";
+    return `I went round in ${r.strokes}${ace} ${where}. Can you beat that?`;
   }
 
   $("again").addEventListener("click", () => {

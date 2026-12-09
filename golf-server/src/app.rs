@@ -80,7 +80,7 @@ async fn challenge_page(State(state): State<Arc<AppState>>, Path(token): Path<St
             let card = page::challenge_card(&state.public_url, &token, &round);
             let challenge = page::Challenge {
                 token: &token,
-                hole_version: round.hole_version,
+                course_version: round.course_version,
             };
             page_response(&state, &card, Some(challenge))
         }
@@ -113,9 +113,10 @@ async fn asset(
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerifyRequest {
-    pub hole_version: u8,
-    /// `[angle, power]` pairs, exactly as the client recorded them.
-    pub shots: Vec<(u16, u8)>,
+    pub course_version: u8,
+    /// Per hole, `[angle, power, tick]` for each shot, exactly as the client
+    /// recorded them.
+    pub holes: Vec<Vec<(u16, u8, u16)>>,
     #[serde(default)]
     pub nickname: Option<String>,
     /// The token from the challenge link this round answers, if any.
@@ -128,7 +129,9 @@ pub struct VerifyResponse {
     pub token: String,
     /// Share link for this round.
     pub url: String,
-    pub strokes: u8,
+    /// Total for the round, then each hole's.
+    pub strokes: u32,
+    pub hole_strokes: Vec<u8>,
     pub holed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub challenge: Option<ChallengeResult>,
@@ -136,7 +139,8 @@ pub struct VerifyResponse {
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct ChallengeResult {
-    pub their_strokes: u8,
+    pub their_strokes: u32,
+    pub their_hole_strokes: Vec<u8>,
     pub their_holed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub their_nickname: Option<String>,
@@ -184,35 +188,47 @@ pub async fn verify(
         })?),
     };
     if let Some(c) = &challenger
-        && c.hole_version != req.hole_version
+        && c.course_version != req.course_version
     {
         return Err(bad_request(format!(
-            "this challenge is for hole version {}",
-            c.hole_version
+            "this challenge is for course version {}",
+            c.course_version
         )));
     }
 
-    let shots = req.shots.iter().map(|&(a, p)| Shot::new(a, p)).collect();
+    let holes = req
+        .holes
+        .iter()
+        .map(|shots| {
+            shots
+                .iter()
+                .map(|&(a, p, t)| Shot::timed(a, p, t))
+                .collect()
+        })
+        .collect();
     let round =
-        Round::play(req.hole_version, shots, req.nickname.as_deref()).map_err(bad_request)?;
+        Round::play(req.course_version, holes, req.nickname.as_deref()).map_err(bad_request)?;
     let token = state.signer.encode(&round);
+    let per_hole = |r: &Round| r.outcomes.iter().map(|o| o.strokes).collect();
 
     let challenge = challenger.map(|c| ChallengeResult {
-        result: match round.outcome.strokes.cmp(&c.outcome.strokes) {
+        result: match round.strokes().cmp(&c.strokes()) {
             Ordering::Less => Verdict::Win,
             Ordering::Greater => Verdict::Lose,
             Ordering::Equal => Verdict::Draw,
         },
-        their_strokes: c.outcome.strokes,
-        their_holed: c.outcome.holed,
+        their_strokes: c.strokes(),
+        their_hole_strokes: per_hole(&c),
+        their_holed: c.holed(),
         their_nickname: c.nickname,
     });
 
     Ok(Json(VerifyResponse {
         url: format!("{}/c/{token}", state.public_url),
         token,
-        strokes: round.outcome.strokes,
-        holed: round.outcome.holed,
+        strokes: round.strokes(),
+        hole_strokes: per_hole(&round),
+        holed: round.holed(),
         challenge,
     }))
 }
@@ -222,9 +238,12 @@ mod tests {
     use super::*;
     use crate::token::test_key;
 
-    const ACE: (u16, u8) = (3219, 230);
-    const LAY_UP: (u16, u8) = (3072, 120);
-    const FINISH: (u16, u8) = (2203, 202);
+    type S = (u16, u8, u16);
+    const ACE: S = (3219, 230, 0);
+    const LAY_UP: S = (3072, 120, 0);
+    const FINISH: S = (2203, 202, 0);
+    /// Hole 2, through the windmill between blades.
+    const MILL: S = (3100, 160, 120);
     const INDEX: &[u8] = b"<html><head><title>Minigolf</title></head><body>game</body></html>";
 
     fn state() -> Arc<AppState> {
@@ -235,10 +254,11 @@ mod tests {
         })
     }
 
-    fn req(shots: &[(u16, u8)], nickname: Option<&str>, challenge: Option<&str>) -> VerifyRequest {
+    /// A course-2 round: `hole1` on the dogleg, then the windmill in one.
+    fn req(hole1: &[S], nickname: Option<&str>, challenge: Option<&str>) -> VerifyRequest {
         VerifyRequest {
-            hole_version: 1,
-            shots: shots.to_vec(),
+            course_version: 2,
+            holes: vec![hole1.to_vec(), vec![MILL]],
             nickname: nickname.map(Into::into),
             challenge: challenge.map(Into::into),
         }
@@ -261,7 +281,8 @@ mod tests {
         let res = play(&s, req(&[LAY_UP, FINISH], Some("Sam"), None))
             .await
             .unwrap();
-        assert_eq!((res.strokes, res.holed), (2, true));
+        assert_eq!((res.strokes, res.holed), (3, true));
+        assert_eq!(res.hole_strokes, vec![2, 1]);
         assert_eq!(res.url, format!("https://golf.example/c/{}", res.token));
         assert!(res.challenge.is_none());
         assert_eq!(
@@ -294,8 +315,9 @@ mod tests {
         assert_eq!(win.result, Verdict::Win);
         assert_eq!(
             (win.their_strokes, win.their_nickname.as_deref()),
-            (2, Some("Sam"))
+            (3, Some("Sam"))
         );
+        assert_eq!(win.their_hole_strokes, vec![2, 1]);
 
         let draw = play(&s, req(&[LAY_UP, FINISH], None, Some(&two)))
             .await
@@ -325,10 +347,11 @@ mod tests {
             .await
             .unwrap()
             .token;
-        let mut other_hole = req(&[ACE], None, Some(&two));
-        other_hole.hole_version = 2;
-        let err = play(&s, other_hole).await.unwrap_err();
-        assert_eq!(err.1, "this challenge is for hole version 1");
+        let mut other_course = req(&[ACE], None, Some(&two));
+        other_course.course_version = 1;
+        other_course.holes.pop();
+        let err = play(&s, other_course).await.unwrap_err();
+        assert_eq!(err.1, "this challenge is for course version 2");
     }
 
     #[tokio::test]
@@ -341,7 +364,7 @@ mod tests {
         let res = challenge_page(State(s.clone()), Path(token.clone())).await;
         assert_eq!(res.status(), StatusCode::OK);
         let html = body(res).await;
-        assert!(html.contains("Sam holed it in 2 strokes. Can you beat that?"));
+        assert!(html.contains("Sam went round in 3 strokes. Can you beat that?"));
         assert!(html.contains(&format!("content=\"{token}\"")));
         assert!(html.contains("<body>game</body>"));
     }

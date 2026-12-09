@@ -3,26 +3,45 @@
 //! hands it the finished round and waits to be told to play again. Native
 //! builds have no page: they show their own result screen.
 
-/// A finished round, as JSON for the page: the shots for the server to
-/// replay, plus the score text the game already shows elsewhere.
+/// One played hole, for the page.
+pub struct HoleResult<'a> {
+    pub par: u8,
+    pub shots: &'a [golf_core::Shot],
+    pub outcome: golf_core::Outcome,
+}
+
+/// A finished round, as JSON for the page: each hole's shots for the server
+/// to replay and its score for the card, plus the text the game shows.
 pub fn round_json(
-    hole_version: u8,
-    par: u8,
-    shots: &[golf_core::Shot],
-    outcome: golf_core::Outcome,
+    course_version: u8,
+    holes: &[HoleResult],
     title: &str,
     detail: &str,
     good: bool,
 ) -> String {
-    let shots: Vec<String> = shots
+    let holes_json: Vec<String> = holes
         .iter()
-        .map(|s| format!("[{},{}]", s.angle, s.power))
+        .map(|h| {
+            let shots: Vec<String> = h
+                .shots
+                .iter()
+                .map(|s| format!("[{},{},{}]", s.angle, s.power, s.tick))
+                .collect();
+            format!(
+                r#"{{"par":{},"strokes":{},"holed":{},"shots":[{}]}}"#,
+                h.par,
+                h.outcome.strokes,
+                h.outcome.holed,
+                shots.join(",")
+            )
+        })
         .collect();
+    let par: u32 = holes.iter().map(|h| h.par as u32).sum();
+    let strokes: u32 = holes.iter().map(|h| h.outcome.strokes as u32).sum();
+    let holed = holes.iter().all(|h| h.outcome.holed);
     format!(
-        r#"{{"hole_version":{hole_version},"par":{par},"shots":[{}],"strokes":{},"holed":{},"title":"{}","detail":"{}","good":{good}}}"#,
-        shots.join(","),
-        outcome.strokes,
-        outcome.holed,
+        r#"{{"course_version":{course_version},"par":{par},"strokes":{strokes},"holed":{holed},"holes":[{}],"title":"{}","detail":"{}","good":{good}}}"#,
+        holes_json.join(","),
         json_escape(title),
         json_escape(detail),
     )
@@ -36,7 +55,7 @@ fn json_escape(s: &str) -> String {
 mod imp {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
-        fn golf_page_hole_version() -> u32;
+        fn golf_page_course_version() -> u32;
         fn golf_page_round_over(json: *const u8, len: u32);
         fn golf_page_take_restart() -> u32;
         fn golf_page_sound(kind: u32, strength: f32);
@@ -45,9 +64,9 @@ mod imp {
     /// The page shows the result screen.
     pub const HAS_PAGE: bool = true;
 
-    /// The hole a challenge link was made on, if this is one.
-    pub fn challenge_hole() -> Option<u8> {
-        let v = unsafe { golf_page_hole_version() };
+    /// The course a challenge link was played on, if this is one.
+    pub fn challenge_course() -> Option<u8> {
+        let v = unsafe { golf_page_course_version() };
         u8::try_from(v).ok().filter(|&v| v != 0)
     }
 
@@ -76,7 +95,7 @@ mod imp {
 mod imp {
     pub const HAS_PAGE: bool = false;
 
-    pub fn challenge_hole() -> Option<u8> {
+    pub fn challenge_course() -> Option<u8> {
         None
     }
 
@@ -105,6 +124,8 @@ pub enum Sound {
     Wall = 2,
     /// Ball drops into the cup.
     Cup = 3,
+    /// Ball hits a windmill blade; strength is how hard.
+    Blade = 4,
 }
 
 #[cfg(test)]
@@ -113,22 +134,34 @@ mod tests {
     use golf_core::{Outcome, Shot};
 
     #[test]
-    fn round_json_matches_the_server_request() {
+    fn round_json_has_each_hole() {
+        let hole1 = [Shot::new(3072, 120), Shot::new(2203, 202)];
+        let hole2 = [Shot::timed(3100, 160, 120)];
+        let o = |strokes| Outcome {
+            strokes,
+            holed: true,
+        };
         let json = round_json(
-            1,
             2,
-            &[Shot::new(3072, 120), Shot::new(2203, 202)],
-            Outcome {
-                strokes: 2,
-                holed: true,
-            },
-            "Par",
-            "2 strokes - par 2",
+            &[
+                HoleResult {
+                    par: 2,
+                    shots: &hole1,
+                    outcome: o(2),
+                },
+                HoleResult {
+                    par: 2,
+                    shots: &hole2,
+                    outcome: o(1),
+                },
+            ],
+            "Hole in one!",
+            "3 strokes - par 4",
             true,
         );
         assert_eq!(
             json,
-            r#"{"hole_version":1,"par":2,"shots":[[3072,120],[2203,202]],"strokes":2,"holed":true,"title":"Par","detail":"2 strokes - par 2","good":true}"#
+            r#"{"course_version":2,"par":4,"strokes":3,"holed":true,"holes":[{"par":2,"strokes":2,"holed":true,"shots":[[3072,120,0],[2203,202,0]]},{"par":2,"strokes":1,"holed":true,"shots":[[3100,160,120]]}],"title":"Hole in one!","detail":"3 strokes - par 4","good":true}"#
         );
     }
 }
