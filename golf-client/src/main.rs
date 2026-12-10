@@ -32,7 +32,7 @@ const BANNER_TIME: f64 = 1.6;
 
 const SCREEN_MARGIN: f32 = 12.0;
 const HUD_HEIGHT: f32 = 44.0;
-const CLUB_NAME: &str = "Projector Country Club";
+const CLUB_NAME: &str = "Project Console Country Club";
 
 /// Fills any part of the screen the photo doesn't reach.
 const BG: Color = Color::new(0.16, 0.11, 0.08, 1.0);
@@ -136,10 +136,11 @@ fn drag_to_shot(start: P, end: P, scale: f32) -> Option<(Shot, f32)> {
     if len < MIN_DRAG {
         return None;
     }
-    // Like stretching a band: each extra bit of pull adds less power than the
-    // last, so the aim line grows quickly at first and stiffens toward full.
+    // Each extra bit of pull adds more power than the last, so short putts
+    // take a long pull: a 100-unit putt is a pull of about 60 units, and the
+    // angle is set by a drag long enough to aim precisely.
     let t = (len / MAX_DRAG).min(1.0);
-    let frac = 1.0 - (1.0 - t) * (1.0 - t);
+    let frac = t * t;
     let steps = golf::ANGLE_STEPS as f32;
     let angle = ((dy.atan2(dx) / std::f32::consts::TAU * steps).round() as i32)
         .rem_euclid(golf::ANGLE_STEPS as i32) as u16;
@@ -687,8 +688,8 @@ mod tests {
         // Drag straight down: ball goes straight up (angle 3/4 turn).
         let (shot, frac) = drag_to_shot((0.0, 0.0), (0.0, MAX_DRAG / 2.0), 1.0).unwrap();
         assert_eq!(shot.angle, 3 * golf::ANGLE_STEPS / 4);
-        assert_eq!(frac, 0.75); // half the pull gives three quarters
-        assert_eq!(shot.power, 221); // sqrt(0.75) * 256 - 1
+        assert_eq!(frac, 0.25); // half the pull gives a quarter
+        assert_eq!(shot.power, 127); // sqrt(0.25) * 256 - 1
 
         // Drag left past full power: ball goes right (angle 0), power clamps.
         let (shot, _) = drag_to_shot((0.0, 0.0), (-500.0, 0.0), 1.0).unwrap();
@@ -696,16 +697,20 @@ mod tests {
     }
 
     #[test]
-    fn pulling_gets_harder_the_further_you_go() {
+    fn short_pulls_give_fine_control() {
         let frac = |d: f32| drag_to_shot((0.0, 0.0), (0.0, d), 1.0).unwrap().1;
-        let mut last_gain = f32::MAX;
+        let mut last_gain = 0.0;
         for i in 1..10 {
             let d = MAX_DRAG * i as f32 / 10.0;
             let gain = frac(d + 10.0) - frac(d);
-            assert!(gain > 0.0 && gain < last_gain, "at {d}: {gain}");
+            assert!(gain > last_gain, "at {d}: {gain}");
             last_gain = gain;
         }
         assert_eq!(frac(MAX_DRAG), 1.0);
+        // A short putt (100 units of roll) takes a pull long enough to aim.
+        let max_roll = (golf::MAX_SPEED * golf::MAX_SPEED / (2.0 * golf::FRICTION)) as f32;
+        let pull = MAX_DRAG * (100.0 / max_roll).sqrt();
+        assert!(pull > 50.0, "pull {pull}");
     }
 
     #[test]

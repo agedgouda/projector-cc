@@ -10,7 +10,7 @@ pub struct Card {
     pub url: String,
 }
 
-const DESCRIPTION: &str = "Minigolf at Projector Country Club. Play the course, then send the link to a friend to see who wins. No sign-up, nothing stored.";
+const DESCRIPTION: &str = "Minigolf at Project Console Country Club. Play the course, then send the link to a friend to see who wins. No sign-up, nothing stored.";
 
 pub fn home_card(public_url: &str) -> Card {
     Card {

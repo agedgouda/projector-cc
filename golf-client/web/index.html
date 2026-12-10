@@ -211,7 +211,7 @@
     <header class="card-head">
       <img src="logo.png" alt="" width="40" height="40">
       <div>
-        <p class="club">Projector Country Club</p>
+        <p class="club">Project Console Country Club</p>
         <p class="card-sub">Official score card</p>
       </div>
     </header>
@@ -227,7 +227,7 @@
     <header class="card-head">
       <img src="logo.png" alt="" width="40" height="40">
       <div>
-        <p class="club">Projector Country Club</p>
+        <p class="club">Project Console Country Club</p>
         <p class="card-sub">Official score card</p>
       </div>
     </header>
@@ -557,7 +557,7 @@
       a.setAttribute("aria-disabled", "true");
       return;
     }
-    const subject = "Minigolf at Projector Country Club";
+    const subject = "Minigolf at Project Console Country Club";
     const body = `${shareText(round)}\n\n${url}`;
     a.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     a.removeAttribute("aria-disabled");
@@ -639,7 +639,7 @@
   }
 
   function shareText(r) {
-    const where = "at Projector Country Club";
+    const where = "at Project Console Country Club";
     const oneHole = r.holes.length === 1;
     if (!r.holed) return `I scored ${r.strokes} ${where}. Can you beat that?`;
     if (oneHole && r.strokes === 1) return `I got a hole in one ${where}. Can you match it?`;
