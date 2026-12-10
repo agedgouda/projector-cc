@@ -43,6 +43,8 @@ const HUD_DIM: Color = Color::new(1.0, 1.0, 1.0, 0.82);
 const SHADOW: Color = Color::new(0.0, 0.0, 0.0, 0.28);
 /// The red of the photo's flag.
 const FLAG: Color = Color::new(0.84, 0.25, 0.22, 1.0);
+/// Behind the score on each target of the final hole.
+const TARGET_BADGE: Color = Color::new(0.08, 0.10, 0.09, 0.85);
 const OVERLAY: Color = Color::new(0.06, 0.12, 0.09, 0.78);
 const DIM_TEXT: Color = Color::new(1.0, 1.0, 1.0, 0.75);
 
@@ -266,6 +268,28 @@ fn draw_label(font: &Font, text: &str, x: f32, y: f32, size: f32, color: Color) 
 fn draw_centered(font: &Font, text: &str, y: f32, size: f32, color: Color) {
     let x = (screen_width() - text_width(font, text, size)) / 2.0;
     draw_label(font, text, x, y, size, color);
+}
+
+/// Each target's score, on a dark badge where golf-core puts its label.
+fn draw_target_scores(view: &View, fonts: &Fonts, hole: &golf::Hole) {
+    let r = 9.0 * view.scale;
+    let size = 14.0 * view.scale;
+    for t in hole.targets {
+        let c = view.world(t.label);
+        draw_circle(c.x + 0.15 * r, c.y + 0.25 * r, r, SHADOW);
+        draw_circle(c.x, c.y, r, TARGET_BADGE);
+        draw_circle_lines(c.x, c.y, r, 1.2 * view.scale, WHITE);
+        let text = t.score.to_string();
+        let w = text_width(&fonts.bold, &text, size);
+        draw_label(
+            &fonts.bold,
+            &text,
+            c.x - w / 2.0,
+            c.y + size * 0.36,
+            size,
+            WHITE,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -502,6 +526,7 @@ impl Game {
         clear_background(BG);
         let hole = self.sim.hole();
         scenery.draw_ground(view, hole);
+        draw_target_scores(view, fonts, hole);
         self.draw_ball(view);
         scenery.draw_over(view, hole, self.sim.tick());
         self.draw_aim(view);
@@ -514,7 +539,7 @@ impl Game {
     }
 
     fn draw_ball(&self, view: &View) {
-        if self.sim.phase() == Phase::Holed {
+        if self.sim.in_cup() {
             return;
         }
         let b = view.world(self.sim.ball().pos);
@@ -576,7 +601,9 @@ impl Game {
             format!("Par {}", self.sim.hole().par)
         };
         draw_label(&fonts.regular, &par, SCREEN_MARGIN + 4.0, y, size, HUD_DIM);
-        let strokes = format!("Strokes {}", self.sim.strokes());
+        // Once a hole with targets is over, its score, not the shots taken.
+        let shown = self.sim.outcome().map_or(self.sim.strokes(), |o| o.strokes);
+        let strokes = format!("Strokes {shown}");
         let strokes_w = text_width(&fonts.bold, &strokes, size);
         let x = screen_width() - SCREEN_MARGIN - 4.0 - strokes_w;
         draw_label(&fonts.bold, &strokes, x, y, size, HUD_TEXT);

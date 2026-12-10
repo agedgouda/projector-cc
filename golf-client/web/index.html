@@ -670,7 +670,8 @@
 
   // The course pictures are decoded by the browser, then copied into the game
   // when it asks (see golf-client/src/course.rs), so the WASM needs no image
-  // decoder. In order: hole 1's photo, the windmill photo, its sails.
+  // decoder. In order: hole 1's photo, the windmill photo, its sails, the
+  // final hole's photo.
   const decode = async (url) => {
     const img = await createImageBitmap(await (await fetch(url)).blob(), {
       premultiplyAlpha: "none",
@@ -683,10 +684,10 @@
     return { width: img.width, height: img.height, pixels: ctx.getImageData(0, 0, img.width, img.height).data };
   };
   (async () => {
-    const photos = await Promise.all(["hole.webp", "hole2.webp", "sail.webp"].map(decode));
+    const photos = await Promise.all(["hole.webp", "hole2.webp", "sail.webp", "final.webp"].map(decode));
     miniquad_add_plugin({
       name: "hole_photo",
-      version: 2,
+      version: 3,
       register_plugin: (importObject) => {
         importObject.env.hole_photo_width = (i) => photos[i].width;
         importObject.env.hole_photo_height = (i) => photos[i].height;

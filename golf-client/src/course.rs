@@ -80,11 +80,12 @@ pub struct Scenery {
     photo: Texture2D,
     mill_photo: Texture2D,
     sails: Texture2D,
+    final_photo: Texture2D,
 }
 
 impl Scenery {
     pub fn new() -> Self {
-        let [photo, mill_photo, sails] = [0, 1, 2].map(|i| {
+        let [photo, mill_photo, sails, final_photo] = [0, 1, 2, 3].map(|i| {
             let t = load_photo(i);
             t.set_filter(FilterMode::Linear);
             t
@@ -93,6 +94,7 @@ impl Scenery {
             photo,
             mill_photo,
             sails,
+            final_photo,
         }
     }
 
@@ -102,6 +104,7 @@ impl Scenery {
             // v4 is v1 with a more forgiving cup.
             1 | 4 => self.draw_photo(view),
             3 => draw_whole(view, &self.mill_photo, (0.0, 0.0)),
+            5 => draw_whole(view, &self.final_photo, (0.0, 0.0)),
             _ => self.draw_from_pieces(view, hole),
         }
     }
@@ -416,7 +419,8 @@ fn draw_windmill(view: &View, w: &Windmill, tick: u32) {
     draw_circle(hub.x, hub.y, 4.5 * s, SAIL_FRAME);
 }
 
-/// Picture `i`: 0 is hole 1's photo, 1 the windmill photo, 2 its sails.
+/// Picture `i`: 0 is hole 1's photo, 1 the windmill photo, 2 its sails, 3
+/// the final hole's photo.
 #[cfg(target_arch = "wasm32")]
 fn load_photo(i: u32) -> Texture2D {
     // Provided by the page's "hole_photo" plugin (web/index.html).
@@ -440,7 +444,7 @@ fn load_photo(i: u32) -> Texture2D {
 #[cfg(target_arch = "wasm32")]
 #[unsafe(no_mangle)]
 pub extern "C" fn hole_photo_crate_version() -> u32 {
-    2
+    3
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -448,7 +452,8 @@ fn load_photo(i: u32) -> Texture2D {
     let png: &[u8] = match i {
         0 => include_bytes!("../assets/hole.png"),
         1 => include_bytes!("../assets/hole2.png"),
-        _ => include_bytes!("../assets/sail.png"),
+        2 => include_bytes!("../assets/sail.png"),
+        _ => include_bytes!("../assets/final.png"),
     };
     Texture2D::from_file_with_format(png, Some(ImageFormat::Png))
 }
@@ -484,6 +489,17 @@ mod tests {
             let (x, y) = (v.x as f32, v.y as f32);
             assert!(x - WALL_THICKNESS >= 0.0 && x + WALL_THICKNESS <= w);
             assert!(y - WALL_THICKNESS >= 0.0 && y + WALL_THICKNESS <= h);
+        }
+    }
+
+    #[test]
+    fn final_hole_lies_inside_its_photo() {
+        // final.webp is 2048 by 2048 photo pixels, its corner at the origin.
+        let side = 2048.0 / PX_PER_UNIT;
+        for v in golf::hole(5).unwrap().outline {
+            let (x, y) = (v.x as f32, v.y as f32);
+            assert!(x - WALL_THICKNESS >= 0.0 && x + WALL_THICKNESS <= side);
+            assert!(y - WALL_THICKNESS >= 0.0 && y + WALL_THICKNESS <= side);
         }
     }
 

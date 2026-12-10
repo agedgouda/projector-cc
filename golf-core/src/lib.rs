@@ -150,6 +150,73 @@ pub struct Hole {
     pub windmill: Option<Windmill>,
     /// Ground that slopes: inside each, the ball is pushed downhill.
     pub slopes: &'static [Slope],
+    /// The top of a ramp the ball can't come back down, if the hole has one.
+    pub gate: Option<Gate>,
+    /// Places to finish for a set score, instead of a cup.
+    pub targets: &'static [Target],
+}
+
+/// A one-way line across the top of a ramp, at `y` from `x0` to `x1`. Once
+/// the ball's centre is above it (smaller y) it is a wall, so the ball can't
+/// come back. A ball that comes to rest above it has finished the hole: if it
+/// found no target, the hole scores `miss`.
+#[derive(Debug)]
+pub struct Gate {
+    pub y: f64,
+    pub x0: f64,
+    pub x1: f64,
+    pub miss: u8,
+}
+
+/// Somewhere the ball can finish for a set score. A hole finished here
+/// scores the shots taken before the last one, plus `score`.
+#[derive(Debug)]
+pub struct Target {
+    pub shape: TargetShape,
+    pub score: u8,
+    /// Where the client shows the score.
+    pub label: Vec2,
+}
+
+#[derive(Debug)]
+pub enum TargetShape {
+    /// A cup: the ball drops by the hole's `capture` limits, as into the
+    /// hole's own cup.
+    Cup { center: Vec2, radius: f64 },
+    /// A trough along `path`: the ball drops in if its centre comes within
+    /// `half_width` of the path while slower than `max_speed`.
+    Channel {
+        path: &'static [Vec2],
+        half_width: f64,
+        max_speed: f64,
+    },
+}
+
+impl Target {
+    /// Whether a ball here at this speed drops in.
+    fn catches(&self, p: Vec2, speed: f64, capture: &Capture) -> bool {
+        match self.shape {
+            TargetShape::Cup { center, radius } => {
+                let dist_sq = (p - center).len_sq();
+                if dist_sq >= radius * radius {
+                    return false;
+                }
+                let off_center = dist_sq.sqrt() / radius;
+                speed < capture.center + (capture.edge - capture.center) * off_center
+            }
+            TargetShape::Channel {
+                path,
+                half_width,
+                max_speed,
+            } => {
+                speed < max_speed
+                    && path.windows(2).any(|w| {
+                        let seg = Segment::new(w[0].x, w[0].y, w[1].x, w[1].y);
+                        (p - seg.closest_point(p)).len_sq() < half_width * half_width
+                    })
+            }
+        }
+    }
 }
 
 /// Speed limits for dropping into the cup: `center` for a ball over the
@@ -278,7 +345,7 @@ static HOLE_V1_WALLS: [Segment; 8] = [
     Segment::new(382.5, 137.5, 425.0, 95.0),
 ];
 
-static HOLES: [Hole; 4] = [
+static HOLES: [Hole; 5] = [
     Hole {
         version: 1,
         par: 2,
@@ -289,6 +356,8 @@ static HOLES: [Hole; 4] = [
         outline: &HOLE_V1_OUTLINE,
         walls: &HOLE_V1_WALLS,
         max_strokes: 10,
+        gate: None,
+        targets: &[],
         windmill: None,
         slopes: &[],
     },
@@ -302,6 +371,8 @@ static HOLES: [Hole; 4] = [
         outline: &HOLE_V2_OUTLINE,
         walls: &HOLE_V2_WALLS,
         max_strokes: 10,
+        gate: None,
+        targets: &[],
         windmill: Some(Windmill {
             hub_x: 500.0,
             ground_y: 486.0,
@@ -330,6 +401,8 @@ static HOLES: [Hole; 4] = [
         outline: &HOLE_V3_OUTLINE,
         walls: &HOLE_V3_WALLS,
         max_strokes: 10,
+        gate: None,
+        targets: &[],
         // The photo's sails: a cross of four, each sail to one side of its
         // stock. Blade 0 points straight down at tick 0. The sails drawn
         // reach 149 from the hub; the blade touches the ground only within
@@ -364,8 +437,36 @@ static HOLES: [Hole; 4] = [
         outline: &HOLE_V1_OUTLINE,
         walls: &HOLE_V1_WALLS,
         max_strokes: 10,
+        gate: None,
+        targets: &[],
         windmill: None,
         slopes: &[],
+    },
+    Hole {
+        version: 5,
+        par: 3,
+        tee: Vec2::new(512.0, 930.0),
+        // No cup: the targets take its place.
+        cup: Vec2::new(0.0, 0.0),
+        cup_radius: 0.0,
+        capture: CAPTURE_EASY,
+        outline: &HOLE_V5_OUTLINE,
+        walls: &HOLE_V5_WALLS,
+        max_strokes: 10,
+        windmill: None,
+        // The ramp up into the cage: too weak a putt rolls back down.
+        slopes: &[Slope {
+            min: Vec2::new(471.5, 424.0),
+            max: Vec2::new(553.0, 592.5),
+            accel: Vec2::new(0.0, 800.0),
+        }],
+        gate: Some(Gate {
+            y: 424.0,
+            x0: 471.5,
+            x1: 553.0,
+            miss: 5,
+        }),
+        targets: &HOLE_V5_TARGETS,
     },
 ];
 
@@ -441,6 +542,107 @@ static HOLE_V3_WALLS: [Segment; 28] = [
     Segment::new(561.0, 554.0, 621.0, 554.0),
 ];
 
+/// Version 5: the final hole (golf-client/assets/final.webp, made by
+/// scripts/make-final.py), measured like v1: 1 world unit is 2 photo pixels,
+/// from the photo's top-left corner. A lane narrows into a ramp up into a
+/// cage. Over the top of the ramp the ball can't come back; it scores by
+/// where it finishes in the cage: a corner cup, the red or the white trough
+/// of the logo, or anywhere else.
+static HOLE_V5_OUTLINE: [Vec2; 12] = [
+    Vec2::new(405.0, 988.0),
+    Vec2::new(410.5, 659.0),
+    Vec2::new(471.5, 592.5),
+    Vec2::new(471.5, 424.0),
+    Vec2::new(401.5, 424.0),
+    Vec2::new(401.5, 168.0),
+    Vec2::new(622.0, 168.0),
+    Vec2::new(622.0, 424.0),
+    Vec2::new(553.0, 424.0),
+    Vec2::new(553.0, 592.5),
+    Vec2::new(612.5, 659.0),
+    Vec2::new(618.0, 988.0),
+];
+
+static HOLE_V5_WALLS: [Segment; 12] = [
+    Segment::new(405.0, 988.0, 410.5, 659.0),
+    Segment::new(410.5, 659.0, 471.5, 592.5),
+    Segment::new(471.5, 592.5, 471.5, 424.0),
+    Segment::new(471.5, 424.0, 401.5, 424.0),
+    Segment::new(401.5, 424.0, 401.5, 168.0),
+    Segment::new(401.5, 168.0, 622.0, 168.0),
+    Segment::new(622.0, 168.0, 622.0, 424.0),
+    Segment::new(622.0, 424.0, 553.0, 424.0),
+    Segment::new(553.0, 424.0, 553.0, 592.5),
+    Segment::new(553.0, 592.5, 612.5, 659.0),
+    Segment::new(612.5, 659.0, 618.0, 988.0),
+    Segment::new(618.0, 988.0, 405.0, 988.0),
+];
+
+/// The red trough: the bowl of the logo's P, from the end of its top arm
+/// round to the end of its bottom arm, along the middle of the trough.
+static HOLE_V5_RED: [Vec2; 9] = [
+    Vec2::new(440.0, 211.0),
+    Vec2::new(545.0, 212.5),
+    Vec2::new(565.0, 220.0),
+    Vec2::new(576.0, 235.0),
+    Vec2::new(581.0, 257.5),
+    Vec2::new(577.5, 280.0),
+    Vec2::new(566.0, 296.0),
+    Vec2::new(547.5, 306.5),
+    Vec2::new(492.5, 308.5),
+];
+
+/// The white trough: the logo's arrow, up its stem, along to the tip, then
+/// round the edges of the head.
+static HOLE_V5_WHITE: [Vec2; 6] = [
+    Vec2::new(452.0, 352.5),
+    Vec2::new(452.0, 258.0),
+    Vec2::new(548.0, 258.0),
+    Vec2::new(510.0, 236.0),
+    Vec2::new(510.0, 280.0),
+    Vec2::new(548.0, 258.0),
+];
+
+/// Scores by how hard each is to finish in: of putts that make it over the
+/// ramp, about two thirds end in the red trough, one in eight in the white
+/// arrow, under one in a hundred in a corner cup, and the rest nowhere (5).
+static HOLE_V5_TARGETS: [Target; 4] = [
+    Target {
+        shape: TargetShape::Cup {
+            center: Vec2::new(416.5, 176.5),
+            radius: 8.0,
+        },
+        score: 1,
+        label: Vec2::new(437.0, 197.0),
+    },
+    Target {
+        shape: TargetShape::Cup {
+            center: Vec2::new(605.0, 176.5),
+            radius: 8.0,
+        },
+        score: 1,
+        label: Vec2::new(584.0, 197.0),
+    },
+    Target {
+        shape: TargetShape::Channel {
+            path: &HOLE_V5_RED,
+            half_width: 8.0,
+            max_speed: 500.0,
+        },
+        score: 3,
+        label: Vec2::new(495.0, 211.5),
+    },
+    Target {
+        shape: TargetShape::Channel {
+            path: &HOLE_V5_WHITE,
+            half_width: 8.0,
+            max_speed: 500.0,
+        },
+        score: 2,
+        label: Vec2::new(452.0, 310.0),
+    },
+];
+
 /// The hole with this version, whatever course it is on.
 pub fn hole(version: u8) -> Option<&'static Hole> {
     HOLES.iter().find(|h| h.version == version)
@@ -459,7 +661,7 @@ impl Course {
     }
 }
 
-static COURSES: [Course; 3] = [
+static COURSES: [Course; 4] = [
     // The original: the dogleg on its own. Old links still play it.
     Course {
         version: 1,
@@ -475,10 +677,15 @@ static COURSES: [Course; 3] = [
         version: 3,
         holes: &[&HOLES[3], &HOLES[2]],
     },
+    // Then the final hole, scored by where the ball ends up in the cage.
+    Course {
+        version: 4,
+        holes: &[&HOLES[3], &HOLES[2], &HOLES[4]],
+    },
 ];
 
 /// The course new games are played on.
-pub const LATEST_COURSE: u8 = 3;
+pub const LATEST_COURSE: u8 = 4;
 
 pub fn course(version: u8) -> Option<&'static Course> {
     COURSES.iter().find(|c| c.version == version)
@@ -608,6 +815,10 @@ pub struct Sim {
     blade_impact: f64,
     /// Windmill clock (see `Windmill`); stays 0 on holes without one.
     tick: u32,
+    /// The hole's score, once finished on a hole with targets.
+    score: Option<u8>,
+    /// Whether the ball has dropped into a cup (and is out of sight).
+    in_cup: bool,
 }
 
 impl Sim {
@@ -624,7 +835,22 @@ impl Sim {
             impact: 0.0,
             blade_impact: 0.0,
             tick: 0,
+            score: None,
+            in_cup: false,
         }
+    }
+
+    /// Whether the ball has dropped into a cup, and so is out of sight. A
+    /// ball that finishes in a trough, or anywhere else, stays in view.
+    pub fn in_cup(&self) -> bool {
+        self.in_cup
+    }
+
+    /// Finish the hole for `score`, counting the shots before the last.
+    fn finish(&mut self, score: u8) {
+        let total = (self.strokes - 1).saturating_add(score);
+        self.score = Some(total.min(self.hole.max_strokes + 1));
+        self.phase = Phase::Holed;
     }
 
     /// The windmill's clock now.
@@ -675,7 +901,7 @@ impl Sim {
     pub fn outcome(&self) -> Option<Outcome> {
         match self.phase {
             Phase::Holed => Some(Outcome {
-                strokes: self.strokes,
+                strokes: self.score.unwrap_or(self.strokes),
                 holed: true,
             }),
             Phase::OutOfStrokes => Some(Outcome {
@@ -734,9 +960,27 @@ impl Sim {
             Vec2::ZERO
         };
 
+        // Over the top of the ramp before this step: the gate holds it there.
+        let over_gate = self.hole.gate.as_ref().is_some_and(|g| ball.pos.y < g.y);
         ball.pos = ball.pos + ball.vel * DT;
         for wall in self.hole.walls {
             let hit = collide(ball, wall);
+            if hit > self.impact {
+                self.impact = hit;
+            }
+        }
+        // A wall facing into the cage only: the ball crosses it on the way
+        // up freely, and is turned back if it comes down onto it.
+        if let Some(g) = &self.hole.gate
+            && over_gate
+            && ball.vel.y > 0.0
+            && ball.pos.y > g.y - BALL_RADIUS
+            && ball.pos.x > g.x0
+            && ball.pos.x < g.x1
+        {
+            let hit = ball.vel.y;
+            ball.pos = Vec2::new(ball.pos.x, g.y - BALL_RADIUS);
+            ball.vel = Vec2::new(ball.vel.x, -RESTITUTION * ball.vel.y);
             if hit > self.impact {
                 self.impact = hit;
             }
@@ -768,12 +1012,35 @@ impl Sim {
                 ball.pos = self.hole.cup;
                 ball.vel = Vec2::ZERO;
                 self.phase = Phase::Holed;
+                self.in_cup = true;
                 return StepEvent::Holed;
             }
         }
 
+        if let Some(t) = self
+            .hole
+            .targets
+            .iter()
+            .find(|t| t.catches(ball.pos, speed, &self.hole.capture))
+        {
+            ball.vel = Vec2::ZERO;
+            if let TargetShape::Cup { center, .. } = t.shape {
+                ball.pos = center;
+                self.in_cup = true;
+            }
+            self.finish(t.score);
+            return StepEvent::Holed;
+        }
+
         if (speed < STOP_SPEED && !on_slope) || self.steps >= MAX_STEPS_PER_SHOT {
             ball.vel = Vec2::ZERO;
+            // At rest over the top of the ramp, on no target.
+            if let Some(g) = &self.hole.gate
+                && ball.pos.y < g.y
+            {
+                self.finish(g.miss);
+                return StepEvent::Stopped;
+            }
             self.phase = if self.strokes >= self.hole.max_strokes {
                 Phase::OutOfStrokes
             } else {
@@ -1238,6 +1505,102 @@ mod tests {
     }
     const GOLDEN_PHOTO_WINDMILL: u64 = 4456500934332102586;
 
+    // -- the final hole (v5) ------------------------------------------------
+
+    fn final_hole() -> &'static Hole {
+        hole(5).unwrap()
+    }
+
+    /// Where a single putt from the tee finishes, if it gets over the ramp:
+    /// the target's index, or None for nowhere.
+    fn final_putt(angle: u16, power: u8) -> Option<(Option<usize>, u8)> {
+        let h = final_hole();
+        let mut sim = Sim::new(h);
+        sim.shoot(Shot::new(angle, power)).unwrap();
+        sim.run_until_rest();
+        let o = sim.outcome()?;
+        let p = sim.ball().pos;
+        let t = h.targets.iter().position(|t| t.catches(p, 0.0, &h.capture));
+        Some((t, o.strokes))
+    }
+
+    #[test]
+    fn a_weak_putt_rolls_back_down_the_ramp() {
+        let h = final_hole();
+        let mut sim = Sim::new(h);
+        sim.shoot(Shot::new(3072, 150)).unwrap();
+        assert_eq!(sim.run_until_rest(), StepEvent::Stopped);
+        assert_eq!(sim.phase(), Phase::Ready);
+        assert!(sim.ball().pos.y > 592.5, "{:?}", sim.ball().pos);
+    }
+
+    #[test]
+    fn over_the_ramp_there_is_no_way_back() {
+        let h = final_hole();
+        // Just over the top, rolling hard back down.
+        let mut sim = Sim::new(h);
+        sim.ball.pos = Vec2::new(512.0, 420.0);
+        sim.shoot(Shot::new(ANGLE_STEPS / 4, 255)).unwrap();
+        sim.run_until_rest();
+        assert!(sim.ball().pos.y < 424.0, "{:?}", sim.ball().pos);
+        assert!(sim.outcome().is_some());
+    }
+
+    #[test]
+    fn each_target_scores_its_value() {
+        let h = final_hole();
+        let scores: Vec<u8> = h.targets.iter().map(|t| t.score).collect();
+        assert_eq!(scores, [1, 1, 3, 2]);
+        // A ball set down slowly on each target finishes there for its score.
+        let spots = [
+            Vec2::new(416.5, 176.5),
+            Vec2::new(605.0, 176.5),
+            Vec2::new(495.0, 211.5),
+            Vec2::new(452.0, 310.0),
+        ];
+        for (spot, want) in spots.iter().zip(scores) {
+            let mut sim = Sim::new(h);
+            sim.ball.pos = *spot;
+            sim.shoot(Shot::new(0, 0)).unwrap();
+            assert_eq!(sim.run_until_rest(), StepEvent::Holed);
+            assert_eq!(sim.outcome().unwrap().strokes, want, "{spot:?}");
+        }
+    }
+
+    #[test]
+    fn missing_every_target_scores_five() {
+        let miss = (2900..3250u16)
+            .step_by(7)
+            .flat_map(|a| (120..=255u8).step_by(3).map(move |p| (a, p)))
+            .find_map(|(a, p)| match final_putt(a, p) {
+                Some((None, strokes)) => Some(strokes),
+                _ => None,
+            });
+        assert_eq!(miss, Some(5));
+    }
+
+    #[test]
+    fn putts_that_rolled_back_count() {
+        let h = final_hole();
+        let mut sim = Sim::new(h);
+        sim.ball.pos = Vec2::new(512.0, 620.0);
+        sim.shoot(Shot::new(3072, 20)).unwrap(); // up the ramp and back
+        sim.run_until_rest();
+        assert_eq!(sim.phase(), Phase::Ready);
+        sim.ball.pos = Vec2::new(416.5, 176.5);
+        sim.shoot(Shot::new(0, 0)).unwrap();
+        sim.run_until_rest();
+        assert_eq!(sim.outcome().unwrap().strokes, 2);
+    }
+
+    #[test]
+    fn known_final_hole_in_one() {
+        let ace = (2900..3250u16)
+            .flat_map(|a| (120..=255u8).map(move |p| (a, p)))
+            .find(|&(a, p)| matches!(final_putt(a, p), Some((Some(0 | 1), 1))));
+        assert!(ace.is_some());
+    }
+
     #[test]
     fn courses_play_their_holes_in_order() {
         let two = vec![Shot::new(3072, 120), Shot::new(2203, 202)];
@@ -1251,7 +1614,7 @@ mod tests {
         );
         assert_eq!(simulate_course(2, &one_hole), Err(SimError::WrongHoleCount));
         assert_eq!(simulate_course(9, &one_hole), Err(SimError::UnknownCourse));
-        assert_eq!(course(LATEST_COURSE).unwrap().holes.len(), 2);
+        assert_eq!(course(LATEST_COURSE).unwrap().holes.len(), 3);
     }
 
     #[test]

@@ -18,7 +18,7 @@ cp "$mq_dir/js/mq_js_bundle.js" dist/
 cp target/wasm32-unknown-unknown/web/golf-client.wasm dist/
 # The course photos and the windmill's sails are already compressed; they
 # are not brotli'd below.
-cp golf-client/assets/{hole,hole2,sail}.webp dist/
+cp golf-client/assets/{hole,hole2,sail,final}.webp dist/
 # Recorded putt, cup drop, wall knock, clapping, applause and aww (MP3).
 cp golf-client/assets/sounds/{putt,cup,wall,clap,applause,aww}.mp3 dist/
 # Club logo for the score card's header.
@@ -38,7 +38,7 @@ echo "dist/ (raw / brotli):"
 for f in dist/index.html dist/mq_js_bundle.js dist/golf-client.wasm; do
   printf '  %-22s %8d / %7d bytes\n' "${f#dist/}" "$(wc -c <"$f")" "$(wc -c <"$f.br")"
 done
-for f in hole.webp hole2.webp sail.webp; do
+for f in hole.webp hole2.webp sail.webp final.webp; do
   printf '  %-22s %8d bytes (WebP)\n' "$f" "$(wc -c <"dist/$f")"
 done
 printf '  %-22s %8d bytes (link previews only)\n' og.png "$(wc -c <dist/og.png)"
