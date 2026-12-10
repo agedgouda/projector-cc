@@ -33,8 +33,20 @@ pub const RESTITUTION: f64 = 0.75;
 pub const STOP_SPEED: f64 = 2.0;
 /// Over the cup, the ball drops if slower than a limit that runs from this at
 /// dead center down to `CAPTURE_SPEED_EDGE` at the rim; faster and it lips out.
+/// These are the limits of holes v1 and v2; later holes drop faster balls
+/// (see `Capture`).
 pub const CAPTURE_SPEED_CENTER: f64 = 500.0;
 pub const CAPTURE_SPEED_EDGE: f64 = 250.0;
+/// The cup on holes v1 and v2.
+const CAPTURE_V1: Capture = Capture {
+    center: CAPTURE_SPEED_CENTER,
+    edge: CAPTURE_SPEED_EDGE,
+};
+/// A more forgiving cup, from v3 on: balls this much faster still drop.
+const CAPTURE_EASY: Capture = Capture {
+    center: 800.0,
+    edge: 450.0,
+};
 /// Safety cap so a single shot always ends.
 pub const MAX_STEPS_PER_SHOT: u32 = 240 * 10;
 /// Shot angles are in units of a full turn divided by this.
@@ -128,6 +140,8 @@ pub struct Hole {
     pub tee: Vec2,
     pub cup: Vec2,
     pub cup_radius: f64,
+    /// How fast a ball over the cup can be moving and still drop.
+    pub capture: Capture,
     /// Closed course boundary, for drawing the floor. Its edges are walls.
     pub outline: &'static [Vec2],
     pub walls: &'static [Segment],
@@ -136,6 +150,14 @@ pub struct Hole {
     pub windmill: Option<Windmill>,
     /// Ground that slopes: inside each, the ball is pushed downhill.
     pub slopes: &'static [Slope],
+}
+
+/// Speed limits for dropping into the cup: `center` for a ball over the
+/// cup's center, falling evenly to `edge` at the rim.
+#[derive(Debug)]
+pub struct Capture {
+    pub center: f64,
+    pub edge: f64,
 }
 
 /// A sloping patch of ground: a ball whose centre is inside the rectangle is
@@ -173,6 +195,10 @@ pub struct Windmill {
     pub blade_length: f64,
     /// Half the width of a blade.
     pub blade_half_width: f64,
+    /// How far the blade's middle sits to one side of the line from the hub,
+    /// along `(cos a, -sin a)` for a blade at angle `a`: a sail mounted on
+    /// one side of its stock. Zero on v2, whose results must not change.
+    pub blade_offset: f64,
     pub blades: u32,
     /// Steps for one full turn of the sails.
     pub period: u32,
@@ -191,12 +217,14 @@ impl Windmill {
     pub fn blade_on_ground(&self, tick: u32, k: u32) -> Option<Segment> {
         let a = self.blade_angle(tick, k);
         let (sin, cos) = (libm::sin(a), libm::cos(a));
-        // The blade's centre line reaches the ground at hub_height / cos
-        // along it; it must be at least that long.
-        if cos * self.blade_length <= self.hub_height {
+        // The blade's centre line reaches the ground at
+        // (hub_height + offset * sin) / cos along it; it must be at least
+        // that long. With no offset this is exactly the plain calculation.
+        let o = self.blade_offset;
+        if cos * self.blade_length <= self.hub_height + o * sin {
             return None;
         }
-        let x = self.hub_x + self.hub_height * sin / cos;
+        let x = self.hub_x + self.hub_height * sin / cos + o / cos;
         let half = self.blade_half_width / cos;
         Some(Segment::new(
             x - half,
@@ -209,15 +237,17 @@ impl Windmill {
     /// How fast blade `k`'s ground contact slides along x at `tick`, units
     /// per second. Only meaningful while it touches the ground.
     pub fn blade_speed(&self, tick: u32, k: u32) -> f64 {
-        let cos = libm::cos(self.blade_angle(tick, k));
+        let a = self.blade_angle(tick, k);
+        let (sin, cos) = (libm::sin(a), libm::cos(a));
         let turn_rate = TAU / (self.period as f64 * DT);
-        self.hub_height / (cos * cos) * turn_rate
+        (self.hub_height + self.blade_offset * sin) / (cos * cos) * turn_rate
     }
 
-    /// The fastest a blade's ground contact ever moves.
+    /// The most a blade's ground contact can ever move, units per second.
     pub fn max_blade_speed(&self) -> f64 {
-        let min_cos = self.hub_height / self.blade_length;
-        self.hub_height / (min_cos * min_cos) * (TAU / (self.period as f64 * DT))
+        let o = self.blade_offset.abs();
+        let min_cos = (self.hub_height - o) / self.blade_length;
+        (self.hub_height + o) / (min_cos * min_cos) * (TAU / (self.period as f64 * DT))
     }
 }
 
@@ -248,13 +278,14 @@ static HOLE_V1_WALLS: [Segment; 8] = [
     Segment::new(382.5, 137.5, 425.0, 95.0),
 ];
 
-static HOLES: [Hole; 2] = [
+static HOLES: [Hole; 4] = [
     Hole {
         version: 1,
         par: 2,
         tee: Vec2::new(473.5, 821.5),
         cup: Vec2::new(688.0, 245.0),
         cup_radius: 10.0,
+        capture: CAPTURE_V1,
         outline: &HOLE_V1_OUTLINE,
         walls: &HOLE_V1_WALLS,
         max_strokes: 10,
@@ -267,6 +298,7 @@ static HOLES: [Hole; 2] = [
         tee: Vec2::new(470.0, 840.0),
         cup: Vec2::new(530.0, 210.0),
         cup_radius: 10.0,
+        capture: CAPTURE_V1,
         outline: &HOLE_V2_OUTLINE,
         walls: &HOLE_V2_WALLS,
         max_strokes: 10,
@@ -276,6 +308,7 @@ static HOLES: [Hole; 2] = [
             hub_height: 30.0,
             blade_length: 42.0,
             blade_half_width: 5.0,
+            blade_offset: 0.0,
             blades: 4,
             period: 960,
         }),
@@ -286,6 +319,53 @@ static HOLES: [Hole; 2] = [
             max: Vec2::new(518.0, 480.0),
             accel: Vec2::new(0.0, -900.0),
         }],
+    },
+    Hole {
+        version: 3,
+        par: 2,
+        tee: Vec2::new(451.0, 935.0),
+        cup: Vec2::new(521.5, 220.5),
+        cup_radius: 14.0,
+        capture: CAPTURE_EASY,
+        outline: &HOLE_V3_OUTLINE,
+        walls: &HOLE_V3_WALLS,
+        max_strokes: 10,
+        // The photo's sails: a cross of four, each sail to one side of its
+        // stock. Blade 0 points straight down at tick 0. The sails drawn
+        // reach 149 from the hub; the blade touches the ground only within
+        // 112, while it is near the tunnel, so its contact never moves too
+        // fast for `blades_cannot_make_the_ball_tunnel`. A turn takes 6 s.
+        windmill: Some(Windmill {
+            hub_x: 486.0,
+            ground_y: 606.5,
+            hub_height: 104.0,
+            blade_length: 112.0,
+            blade_half_width: 14.5,
+            blade_offset: -2.5,
+            blades: 4,
+            period: 1440,
+        }),
+        // Downhill through the tunnel and on out from under the roof, so the
+        // ball never stops out of sight.
+        slopes: &[Slope {
+            min: Vec2::new(470.0, 400.0),
+            max: Vec2::new(500.0, 606.5),
+            accel: Vec2::new(0.0, -900.0),
+        }],
+    },
+    // The dogleg again, with the more forgiving cup.
+    Hole {
+        version: 4,
+        par: 2,
+        tee: Vec2::new(473.5, 821.5),
+        cup: Vec2::new(688.0, 245.0),
+        cup_radius: 10.0,
+        capture: CAPTURE_EASY,
+        outline: &HOLE_V1_OUTLINE,
+        walls: &HOLE_V1_WALLS,
+        max_strokes: 10,
+        windmill: None,
+        slopes: &[],
     },
 ];
 
@@ -314,6 +394,53 @@ static HOLE_V2_WALLS: [Segment; 10] = [
     Segment::new(518.0, 480.0, 620.0, 480.0),
 ];
 
+/// Version 3: the windmill photo (golf-client/assets/hole2.webp, made by
+/// scripts/make-hole2.py), measured like v1: 1 world unit is 2 photo pixels,
+/// from the photo's top-left corner. A straight lane with the windmill house
+/// across it: a wooden beam from wall to wall and the mill in the middle.
+/// The only way through is the tunnel under the mill (x 470 to 500), from
+/// the arch at its front to the back edge of the roof.
+static HOLE_V3_OUTLINE: [Vec2; 4] = [
+    Vec2::new(349.0, 98.5),
+    Vec2::new(621.0, 98.5),
+    Vec2::new(621.0, 1003.0),
+    Vec2::new(349.0, 1003.0),
+];
+
+static HOLE_V3_WALLS: [Segment; 28] = [
+    Segment::new(349.0, 98.5, 621.0, 98.5),
+    Segment::new(621.0, 98.5, 621.0, 1003.0),
+    Segment::new(621.0, 1003.0, 349.0, 1003.0),
+    Segment::new(349.0, 1003.0, 349.0, 98.5),
+    // Left of the tunnel: beam back, mill gallery and roof, tunnel side,
+    // the brick base's front, beam front.
+    Segment::new(349.0, 494.0, 409.5, 494.0),
+    Segment::new(409.5, 494.0, 409.5, 478.5),
+    Segment::new(409.5, 478.5, 423.0, 478.5),
+    Segment::new(423.0, 478.5, 424.0, 439.0),
+    Segment::new(424.0, 439.0, 459.0, 414.0),
+    Segment::new(459.0, 414.0, 470.0, 414.0),
+    Segment::new(470.0, 414.0, 470.0, 606.5),
+    Segment::new(470.0, 606.5, 452.5, 605.0),
+    Segment::new(452.5, 605.0, 440.0, 596.5),
+    Segment::new(440.0, 596.5, 411.0, 572.5),
+    Segment::new(411.0, 572.5, 409.0, 554.0),
+    Segment::new(409.0, 554.0, 349.0, 554.0),
+    // Right of the tunnel, the same way round.
+    Segment::new(621.0, 494.0, 560.0, 494.0),
+    Segment::new(560.0, 494.0, 560.0, 478.5),
+    Segment::new(560.0, 478.5, 546.5, 478.5),
+    Segment::new(546.5, 478.5, 546.5, 439.0),
+    Segment::new(546.5, 439.0, 515.0, 414.0),
+    Segment::new(515.0, 414.0, 500.0, 414.0),
+    Segment::new(500.0, 414.0, 500.0, 606.5),
+    Segment::new(500.0, 606.5, 520.0, 605.0),
+    Segment::new(520.0, 605.0, 530.0, 597.0),
+    Segment::new(530.0, 597.0, 555.0, 582.0),
+    Segment::new(555.0, 582.0, 561.0, 554.0),
+    Segment::new(561.0, 554.0, 621.0, 554.0),
+];
+
 /// The hole with this version, whatever course it is on.
 pub fn hole(version: u8) -> Option<&'static Hole> {
     HOLES.iter().find(|h| h.version == version)
@@ -332,20 +459,26 @@ impl Course {
     }
 }
 
-static COURSES: [Course; 2] = [
+static COURSES: [Course; 3] = [
     // The original: the dogleg on its own. Old links still play it.
     Course {
         version: 1,
         holes: &[&HOLES[0]],
     },
+    // The dogleg and the drawn windmill. Old links still play it.
     Course {
         version: 2,
         holes: &[&HOLES[0], &HOLES[1]],
     },
+    // The dogleg and the windmill photo, both with the more forgiving cup.
+    Course {
+        version: 3,
+        holes: &[&HOLES[3], &HOLES[2]],
+    },
 ];
 
 /// The course new games are played on.
-pub const LATEST_COURSE: u8 = 2;
+pub const LATEST_COURSE: u8 = 3;
 
 pub fn course(version: u8) -> Option<&'static Course> {
     COURSES.iter().find(|c| c.version == version)
@@ -629,8 +762,8 @@ impl Sim {
         let dist_sq = (ball.pos - self.hole.cup).len_sq();
         if dist_sq < r * r {
             let off_center = dist_sq.sqrt() / r;
-            let limit =
-                CAPTURE_SPEED_CENTER + (CAPTURE_SPEED_EDGE - CAPTURE_SPEED_CENTER) * off_center;
+            let limit = self.hole.capture.center
+                + (self.hole.capture.edge - self.hole.capture.center) * off_center;
             if speed < limit {
                 ball.pos = self.hole.cup;
                 ball.vel = Vec2::ZERO;
@@ -1019,6 +1152,91 @@ mod tests {
             Ok(1)
         );
     }
+
+    // -- the windmill photo (hole v3) ---------------------------------------
+
+    fn photo_mill() -> &'static Windmill {
+        hole(3).unwrap().windmill.as_ref().unwrap()
+    }
+
+    #[test]
+    fn photo_blades_cross_the_tunnel_mouth() {
+        let w = photo_mill();
+        let down = w.blade_on_ground(0, 0).unwrap();
+        assert!(down.a.x < 470.0 + BALL_RADIUS && down.b.x > 500.0 - BALL_RADIUS);
+        // An eighth of a turn on, the mouth is clear.
+        for k in 0..w.blades {
+            if let Some(b) = w.blade_on_ground(w.period / 8, k) {
+                assert!(b.b.x < 470.0 - BALL_RADIUS || b.a.x > 500.0 + BALL_RADIUS);
+            }
+        }
+    }
+
+    /// Straight up the tunnel from the tee and in, between the sails; the
+    /// same putt meets a sail when taken a little later.
+    #[test]
+    fn known_photo_windmill_ace() {
+        let ace = |tick| simulate(3, &[Shot::timed(3117, 155, tick)]).map(|o| o.strokes);
+        assert_eq!(ace(0), Ok(1));
+        assert_ne!(ace(240), Ok(1));
+    }
+
+    /// The ball is out of sight inside the mill, under its roof, or in the
+    /// tunnel. Points in the house blocks either side are unreachable.
+    fn hidden_in_photo_mill(p: Vec2) -> bool {
+        p.x > 470.0 && p.x < 500.0 && p.y > 400.0 && p.y < 606.5
+    }
+
+    #[test]
+    fn nothing_stops_in_the_photo_tunnel() {
+        let h = hole(3).unwrap();
+        for y in [420.0, 480.0, 540.0, 600.0] {
+            let mut sim = Sim::new(h);
+            sim.ball.pos = Vec2::new(485.0, y);
+            sim.shoot(Shot::timed(1024, 0, 360)).unwrap(); // a nudge toward the tee
+            sim.run_until_rest();
+            let p = sim.ball().pos;
+            assert!(p.y < 400.0 - BALL_RADIUS, "from {y}: {p:?}");
+        }
+    }
+
+    #[test]
+    fn ball_never_ends_hidden_in_the_photo_mill() {
+        let h = hole(3).unwrap();
+        for a in (0..ANGLE_STEPS).step_by(53) {
+            for tick in [0, 150, 375, 900] {
+                let mut sim = Sim::new(h);
+                sim.shoot(Shot::timed(a, 255, tick)).unwrap();
+                sim.run_until_rest();
+                let p = sim.ball().pos;
+                assert!(!hidden_in_photo_mill(p), "angle {a} tick {tick}: {p:?}");
+                // Never inside the house blocks either: between the beam's
+                // back and front, outside the tunnel.
+                let in_beam = p.y > 494.0 && p.y < 554.0 && !(p.x > 470.0 && p.x < 500.0);
+                assert!(!in_beam, "angle {a} tick {tick}: {p:?}");
+            }
+        }
+    }
+
+    /// Pins exact bits for the windmill photo, as `golden_state_hash` does
+    /// for v1.
+    #[test]
+    fn golden_photo_windmill_hash() {
+        let shots = [
+            Shot::timed(3050, 200, 0),
+            Shot::timed(3100, 150, 333),
+            Shot::timed(2900, 90, 700),
+        ];
+        let mut sim = Sim::new(hole(3).unwrap());
+        for s in shots {
+            if sim.shoot(s).is_err() {
+                break;
+            }
+            sim.run_until_rest();
+        }
+        assert_eq!(state_hash(&sim), GOLDEN_PHOTO_WINDMILL);
+    }
+    const GOLDEN_PHOTO_WINDMILL: u64 = 4456500934332102586;
 
     #[test]
     fn courses_play_their_holes_in_order() {

@@ -668,26 +668,32 @@
     });
   }
 
-  // The course photo is decoded by the browser, then copied into the game when
-  // it asks (see golf-client/src/course.rs), so the WASM needs no image decoder.
-  (async () => {
-    const blob = await (await fetch("hole.webp")).blob();
-    const img = await createImageBitmap(blob);
+  // The course pictures are decoded by the browser, then copied into the game
+  // when it asks (see golf-client/src/course.rs), so the WASM needs no image
+  // decoder. In order: hole 1's photo, the windmill photo, its sails.
+  const decode = async (url) => {
+    const img = await createImageBitmap(await (await fetch(url)).blob(), {
+      premultiplyAlpha: "none",
+    });
     const canvas = document.createElement("canvas");
     canvas.width = img.width;
     canvas.height = img.height;
     const ctx = canvas.getContext("2d");
     ctx.drawImage(img, 0, 0);
-    let pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+    return { width: img.width, height: img.height, pixels: ctx.getImageData(0, 0, img.width, img.height).data };
+  };
+  (async () => {
+    const photos = await Promise.all(["hole.webp", "hole2.webp", "sail.webp"].map(decode));
     miniquad_add_plugin({
       name: "hole_photo",
-      version: 1,
+      version: 2,
       register_plugin: (importObject) => {
-        importObject.env.hole_photo_width = () => img.width;
-        importObject.env.hole_photo_height = () => img.height;
-        importObject.env.hole_photo_read = (ptr) => {
-          new Uint8Array(wasm_memory.buffer, ptr, pixels.length).set(pixels);
-          pixels = null; // the game has its own copy now
+        importObject.env.hole_photo_width = (i) => photos[i].width;
+        importObject.env.hole_photo_height = (i) => photos[i].height;
+        importObject.env.hole_photo_read = (i, ptr) => {
+          const p = photos[i].pixels;
+          new Uint8Array(wasm_memory.buffer, ptr, p.length).set(p);
+          photos[i].pixels = null; // the game has its own copy now
         };
       },
     });

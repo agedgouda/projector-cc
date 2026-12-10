@@ -1,16 +1,18 @@
 //! What each hole looks like.
 //!
-//! Hole v1 is the photo itself (golf-client/assets/hole.webp, made by
+//! Hole v1 (and v4, the same with a more forgiving cup) is the photo itself (golf-client/assets/hole.webp, made by
 //! scripts/make-photo.py). Its walls, tee and cup in golf-core were measured
 //! from the same photo, so the ball plays on exactly what you see. In the
 //! browser, the page decodes the WebP and hands the pixels over (see
 //! web/index.html), so the WASM needs no image decoder. Native builds embed a
 //! PNG copy instead.
 //!
-//! Other holes are laid out from pieces of the same photo, so they look like
-//! they're on the same course: its turf, brick edging, tee plate, cup and
-//! flag, and the garden and walkway around it. The windmill on v2 is drawn
-//! over that. A placeholder look, meant to be replaced by proper art.
+//! Hole v3, the windmill, is a photo of its own (hole2.webp, made by
+//! scripts/make-hole2.py, measured the same way), taken without its sails;
+//! the sails are cut from a second photo (sail.webp) and turned in the game.
+//!
+//! Hole v2, the older windmill that old links still play, is laid out from
+//! pieces of hole 1's photo, with the windmill drawn over that.
 
 use crate::{P, View, pt};
 use golf_core::{Hole, Windmill};
@@ -21,6 +23,18 @@ const PX_PER_UNIT: f32 = 2.0;
 /// World position of the photo crop's top-left corner (the crop starts at
 /// photo pixel 400, 0).
 const PHOTO_ORIGIN: P = (200.0, 0.0);
+/// The part of the windmill photo drawn again over the ball: the mill over
+/// the tunnel, from the back of the roof to the top of the arch (photo
+/// pixels x, y, width, height).
+const MILL_OVER_TUNNEL: (f32, f32, f32, f32) = (940.0, 828.0, 60.0, 332.0);
+
+/// The sails picture (sail.webp): one sail pointing straight down, its hub
+/// at (SAIL_HUB_X, 0), then the hub cap beside it. Photo pixels.
+mod sail {
+    pub const SAIL: (f32, f32, f32, f32) = (0.0, 0.0, 70.0, 305.0);
+    pub const SAIL_HUB_X: f32 = 40.0;
+    pub const HUB: (f32, f32, f32, f32) = (70.0, 0.0, 48.0, 48.0);
+}
 /// Thickness of the walls in the photo, in world units, so the view keeps
 /// them on screen.
 pub const WALL_THICKNESS: f32 = 20.0;
@@ -64,48 +78,96 @@ const MILL_BUILDING: (P, P) = ((446.0, 388.0), (554.0, 478.0));
 
 pub struct Scenery {
     photo: Texture2D,
+    mill_photo: Texture2D,
+    sails: Texture2D,
 }
 
 impl Scenery {
     pub fn new() -> Self {
-        let photo = load_photo();
-        photo.set_filter(FilterMode::Linear);
-        Self { photo }
+        let [photo, mill_photo, sails] = [0, 1, 2].map(|i| {
+            let t = load_photo(i);
+            t.set_filter(FilterMode::Linear);
+            t
+        });
+        Self {
+            photo,
+            mill_photo,
+            sails,
+        }
     }
 
     /// Everything under the ball.
     pub fn draw_ground(&self, view: &View, hole: &Hole) {
-        if hole.version == 1 {
-            self.draw_photo(view);
-        } else {
-            self.draw_from_pieces(view, hole);
+        match hole.version {
+            // v4 is v1 with a more forgiving cup.
+            1 | 4 => self.draw_photo(view),
+            3 => draw_whole(view, &self.mill_photo, (0.0, 0.0)),
+            _ => self.draw_from_pieces(view, hole),
         }
     }
 
     /// Everything over the ball: the windmill, which the ball rolls under
     /// through the tunnel.
     pub fn draw_over(&self, view: &View, hole: &Hole, tick: u32) {
-        if let Some(w) = &hole.windmill {
+        let Some(w) = &hole.windmill else { return };
+        if hole.version == 3 {
+            let (x, y, sw, sh) = MILL_OVER_TUNNEL;
+            let at = (x / PX_PER_UNIT, y / PX_PER_UNIT);
+            let size = (sw / PX_PER_UNIT, sh / PX_PER_UNIT);
+            blit(
+                view,
+                &self.mill_photo,
+                MILL_OVER_TUNNEL,
+                at,
+                size,
+                (false, false),
+            );
+            self.draw_sails(view, w, tick);
+        } else {
             draw_windmill(view, w, tick);
         }
     }
 
-    /// Draw part of the photo (`src`, photo pixels) over a world rectangle.
-    fn blit(&self, view: &View, src: (f32, f32, f32, f32), at: P, size: P, flip: (bool, bool)) {
-        let p = view.at(at);
+    /// The photo's sails, one copy per blade at golf-core's angle for it, so
+    /// each crosses the ground line where its blade does. Turning the sail
+    /// (which points down) by -a points it along (sin a, cos a).
+    fn draw_sails(&self, view: &View, w: &Windmill, tick: u32) {
+        let s = view.scale / PX_PER_UNIT;
+        let hub = view.at((w.hub_x as f32, (w.ground_y - w.hub_height) as f32));
+        let (_, _, sw, sh) = sail::SAIL;
+        for k in 0..w.blades {
+            let a = w.blade_angle(tick, k) as f32;
+            draw_texture_ex(
+                &self.sails,
+                hub.x - sail::SAIL_HUB_X * s,
+                hub.y,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(sw * s, sh * s)),
+                    source: Some(Rect::new(sail::SAIL.0, sail::SAIL.1, sw, sh)),
+                    rotation: -a,
+                    pivot: Some(hub),
+                    ..Default::default()
+                },
+            );
+        }
+        let (hx, hy, hw, hh) = sail::HUB;
         draw_texture_ex(
-            &self.photo,
-            p.x,
-            p.y,
+            &self.sails,
+            hub.x - hw / 2.0 * s,
+            hub.y - hh / 2.0 * s,
             WHITE,
             DrawTextureParams {
-                dest_size: Some(vec2(size.0 * view.scale, size.1 * view.scale)),
-                source: Some(Rect::new(src.0, src.1, src.2, src.3)),
-                flip_x: flip.0,
-                flip_y: flip.1,
+                dest_size: Some(vec2(hw * s, hh * s)),
+                source: Some(Rect::new(hx, hy, hw, hh)),
                 ..Default::default()
             },
         );
+    }
+
+    /// Draw part of hole 1's photo (`src`, photo pixels) over a world rectangle.
+    fn blit(&self, view: &View, src: (f32, f32, f32, f32), at: P, size: P, flip: (bool, bool)) {
+        blit(view, &self.photo, src, at, size, flip);
     }
 
     /// Fill a world rectangle with a piece of the photo at its own scale,
@@ -251,22 +313,52 @@ impl Scenery {
     }
 
     fn draw_photo(&self, view: &View) {
-        let at = view.at(PHOTO_ORIGIN);
-        let size = vec2(
-            self.photo.width() / PX_PER_UNIT * view.scale,
-            self.photo.height() / PX_PER_UNIT * view.scale,
-        );
-        draw_texture_ex(
-            &self.photo,
-            at.x,
-            at.y,
-            WHITE,
-            DrawTextureParams {
-                dest_size: Some(size),
-                ..Default::default()
-            },
-        );
+        draw_whole(view, &self.photo, PHOTO_ORIGIN);
     }
+}
+
+/// Draw part of a photo (`src`, photo pixels) over a world rectangle.
+fn blit(
+    view: &View,
+    photo: &Texture2D,
+    src: (f32, f32, f32, f32),
+    at: P,
+    size: P,
+    flip: (bool, bool),
+) {
+    let p = view.at(at);
+    draw_texture_ex(
+        photo,
+        p.x,
+        p.y,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(vec2(size.0 * view.scale, size.1 * view.scale)),
+            source: Some(Rect::new(src.0, src.1, src.2, src.3)),
+            flip_x: flip.0,
+            flip_y: flip.1,
+            ..Default::default()
+        },
+    );
+}
+
+/// Draw a whole photo with its top-left corner at world point `origin`.
+fn draw_whole(view: &View, photo: &Texture2D, origin: P) {
+    let at = view.at(origin);
+    let size = vec2(
+        photo.width() / PX_PER_UNIT * view.scale,
+        photo.height() / PX_PER_UNIT * view.scale,
+    );
+    draw_texture_ex(
+        photo,
+        at.x,
+        at.y,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(size),
+            ..Default::default()
+        },
+    );
 }
 
 fn rect(view: &View, (a, b): (P, P), color: Color) {
@@ -324,21 +416,22 @@ fn draw_windmill(view: &View, w: &Windmill, tick: u32) {
     draw_circle(hub.x, hub.y, 4.5 * s, SAIL_FRAME);
 }
 
+/// Picture `i`: 0 is hole 1's photo, 1 the windmill photo, 2 its sails.
 #[cfg(target_arch = "wasm32")]
-fn load_photo() -> Texture2D {
+fn load_photo(i: u32) -> Texture2D {
     // Provided by the page's "hole_photo" plugin (web/index.html).
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
-        fn hole_photo_width() -> u32;
-        fn hole_photo_height() -> u32;
-        fn hole_photo_read(dst: *mut u8);
+        fn hole_photo_width(i: u32) -> u32;
+        fn hole_photo_height(i: u32) -> u32;
+        fn hole_photo_read(i: u32, dst: *mut u8);
     }
-    // SAFETY: the page's plugin returns the decoded photo's size and copies
-    // exactly width * height * 4 RGBA bytes into `dst`.
+    // SAFETY: the page's plugin returns picture i's size and copies exactly
+    // width * height * 4 RGBA bytes of it into `dst`.
     unsafe {
-        let (w, h) = (hole_photo_width(), hole_photo_height());
+        let (w, h) = (hole_photo_width(i), hole_photo_height(i));
         let mut rgba = vec![0u8; (w * h * 4) as usize];
-        hole_photo_read(rgba.as_mut_ptr());
+        hole_photo_read(i, rgba.as_mut_ptr());
         Texture2D::from_rgba8(w as u16, h as u16, &rgba)
     }
 }
@@ -347,12 +440,17 @@ fn load_photo() -> Texture2D {
 #[cfg(target_arch = "wasm32")]
 #[unsafe(no_mangle)]
 pub extern "C" fn hole_photo_crate_version() -> u32 {
-    1
+    2
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load_photo() -> Texture2D {
-    Texture2D::from_file_with_format(include_bytes!("../assets/hole.png"), Some(ImageFormat::Png))
+fn load_photo(i: u32) -> Texture2D {
+    let png: &[u8] = match i {
+        0 => include_bytes!("../assets/hole.png"),
+        1 => include_bytes!("../assets/hole2.png"),
+        _ => include_bytes!("../assets/sail.png"),
+    };
+    Texture2D::from_file_with_format(png, Some(ImageFormat::Png))
 }
 
 #[cfg(test)]
@@ -375,5 +473,36 @@ mod tests {
                 y - WALL_THICKNESS >= PHOTO_ORIGIN.1 && y + WALL_THICKNESS <= PHOTO_ORIGIN.1 + h
             );
         }
+    }
+
+    #[test]
+    fn windmill_lies_inside_its_photo() {
+        // hole2.webp is 1952 by 2083 photo pixels, its corner at the origin.
+        let (w, h) = (1952.0 / PX_PER_UNIT, 2083.0 / PX_PER_UNIT);
+        let hole = golf::hole(3).unwrap();
+        for v in hole.outline {
+            let (x, y) = (v.x as f32, v.y as f32);
+            assert!(x - WALL_THICKNESS >= 0.0 && x + WALL_THICKNESS <= w);
+            assert!(y - WALL_THICKNESS >= 0.0 && y + WALL_THICKNESS <= h);
+        }
+    }
+
+    /// The part drawn over the ball covers the tunnel, from the roof's back
+    /// edge to the arch, between its walls.
+    #[test]
+    fn mill_covers_the_tunnel() {
+        let (x, y, w, h) = MILL_OVER_TUNNEL;
+        let (x0, y0) = (x / PX_PER_UNIT, y / PX_PER_UNIT);
+        let (x1, y1) = (x0 + w / PX_PER_UNIT, y0 + h / PX_PER_UNIT);
+        assert!(x0 <= 470.0 && x1 >= 500.0);
+        assert!(y0 <= 414.0 && y1 >= 570.0);
+    }
+
+    /// The sails turn about golf-core's hub, which is the photo's.
+    #[test]
+    fn sails_turn_about_the_photo_hub() {
+        let w = golf::hole(3).unwrap().windmill.as_ref().unwrap();
+        assert_eq!(w.hub_x * 2.0, 972.0);
+        assert_eq!((w.ground_y - w.hub_height) * 2.0, 1005.0);
     }
 }
