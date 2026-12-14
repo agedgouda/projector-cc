@@ -287,7 +287,13 @@ fn draw_target_scores(view: &View, fonts: &Fonts, hole: &golf::Hole) {
     for d in drain_points(hole) {
         let c = view.at(d);
         draw_circle(c.x, c.y, dr, Color::new(0.05, 0.05, 0.05, 0.85));
-        draw_circle_lines(c.x, c.y, dr, 0.8 * view.scale, Color::new(1.0, 1.0, 1.0, 0.35));
+        draw_circle_lines(
+            c.x,
+            c.y,
+            dr,
+            0.8 * view.scale,
+            Color::new(1.0, 1.0, 1.0, 0.35),
+        );
     }
     let r = 9.0 * view.scale;
     let size = 14.0 * view.scale;
@@ -347,7 +353,9 @@ fn path_len(path: &[P]) -> f32 {
 fn trough_exit(hole: &golf::Hole, ball: P) -> Option<Vec<P>> {
     let mut best: Option<(f32, Vec<P>)> = None;
     for t in hole.targets {
-        let golf::TargetShape::Channel { path, .. } = t.shape else { continue };
+        let golf::TargetShape::Channel { path, .. } = t.shape else {
+            continue;
+        };
         for i in 0..path.len() - 1 {
             let seg = golf::Segment::new(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y);
             let q = pt(seg.closest_point(golf::Vec2::new(ball.0 as f64, ball.1 as f64)));
@@ -376,7 +384,9 @@ fn trough_exit(hole: &golf::Hole, ball: P) -> Option<Vec<P>> {
 /// at the top of the ramp, just inside the gate.
 fn miss_exit(gate: &golf::Gate, ball: P) -> Vec<P> {
     let r = golf::BALL_RADIUS as f32;
-    let x = ball.0.clamp(gate.x0 as f32 + 2.0 * r, gate.x1 as f32 - 2.0 * r);
+    let x = ball
+        .0
+        .clamp(gate.x0 as f32 + 2.0 * r, gate.x1 as f32 - 2.0 * r);
     vec![ball, (x, gate.y as f32 - r)]
 }
 
@@ -433,7 +443,13 @@ impl Exit {
             let l = dist(w[0], w[1]);
             if s <= l && l > 0.0 {
                 let f = s / l;
-                return ((w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f), left);
+                return (
+                    (
+                        w[0].0 + (w[1].0 - w[0].0) * f,
+                        w[0].1 + (w[1].1 - w[0].1) * f,
+                    ),
+                    left,
+                );
             }
             s -= l;
         }
@@ -467,15 +483,33 @@ impl Exit {
 // ---------------------------------------------------------------------------
 // Game
 
+/// One player's shots and results.
+struct Card {
+    /// Shots, one list per hole.
+    shots: Vec<Vec<Shot>>,
+    /// Results of the holes finished.
+    outcomes: Vec<Outcome>,
+}
+
+/// A live game against a friend on another device. Each hole, one player
+/// plays it out while the other watches, then they swap; who starts
+/// alternates hole by hole. The server checks the same order (live.rs).
+struct Live {
+    /// This player's seat: 0 made the game, 1 joined it.
+    me: usize,
+    names: [String; 2],
+}
+
 struct Game {
     course: &'static golf::Course,
     /// Index of the hole being played.
     hole: usize,
+    /// Which of the hole's players is up: 0 for the first, 1 for the second.
+    turn: usize,
     sim: Sim,
-    /// Shots so far, one list per hole started.
-    shots: Vec<Vec<Shot>>,
-    /// Results of the holes finished.
-    outcomes: Vec<Outcome>,
+    /// A card per player, in seat order: one alone, two in a live game.
+    cards: Vec<Card>,
+    live: Option<Live>,
     accumulator: f32,
     /// Real time not yet turned into windmill steps between shots.
     idle_accumulator: f32,
@@ -493,15 +527,36 @@ struct Game {
 impl Game {
     /// A round of the given course, or the latest if this build doesn't have it.
     fn new(course_version: u8) -> Self {
+        Self::with_live(course_version, None)
+    }
+
+    /// A live game, with both players in.
+    fn live(start: page::LiveStart) -> Self {
+        let live = Live {
+            me: start.me,
+            names: start.names,
+        };
+        Self::with_live(start.course_version, Some(live))
+    }
+
+    fn with_live(course_version: u8, live: Option<Live>) -> Self {
         let course = golf::course(course_version)
             .or_else(|| golf::course(golf::LATEST_COURSE))
             .expect("latest course exists");
+        let players = if live.is_some() { 2 } else { 1 };
+        let cards = (0..players)
+            .map(|_| Card {
+                shots: vec![Vec::new(); course.holes.len()],
+                outcomes: Vec::new(),
+            })
+            .collect();
         Self {
             course,
             hole: 0,
+            turn: 0,
             sim: Sim::new(course.holes[0]),
-            shots: vec![Vec::new()],
-            outcomes: Vec::new(),
+            cards,
+            live,
             accumulator: 0.0,
             idle_accumulator: 0.0,
             drag_start: None,
@@ -520,15 +575,57 @@ impl Game {
         self.hole + 1 == self.course.holes.len()
     }
 
+    /// The seat playing now. In a live game seat 0 starts the first hole,
+    /// seat 1 the second, and so on.
+    fn player(&self) -> usize {
+        (self.hole + self.turn) % self.cards.len()
+    }
+
+    /// The last player on the last hole is up: the round ends with them.
+    fn last_turn(&self) -> bool {
+        self.last_hole() && self.turn + 1 == self.cards.len()
+    }
+
+    /// Whether this device plays the ball now, rather than watching.
+    fn my_turn(&self) -> bool {
+        self.live.as_ref().is_none_or(|l| l.me == self.player())
+    }
+
+    /// Replay at once the shots played before this page opened the game,
+    /// such as after a reload, so it carries on where it was.
+    fn catch_up(&mut self) {
+        while let Some(s) = page::live_take_shot(true) {
+            let p = self.player();
+            if s.seat != p || self.sim.shoot(s.shot).is_err() {
+                continue; // can't happen: the server checked the order
+            }
+            self.sim.run_until_rest();
+            self.cards[p].shots[self.hole].push(s.shot);
+            if let Some(o) = self.sim.outcome() {
+                self.cards[p].outcomes.push(o);
+                if self.last_turn() {
+                    // Over already: straight to the score card.
+                    self.hole_done_at = Some(get_time() - RESULT_DELAY);
+                    return;
+                }
+                self.next_turn();
+            }
+        }
+    }
+
     /// Time since the hole ended, less the crowd's moment on the final
     /// hole, so the next hole or the score card waits for it.
     fn since_hole_done(&self) -> Option<f64> {
-        let wait = if self.exit.is_some() { REACTION_TIME } else { 0.0 };
+        let wait = if self.exit.is_some() {
+            REACTION_TIME
+        } else {
+            0.0
+        };
         self.hole_done_at.map(|t| get_time() - t - wait)
     }
 
     fn showing_result(&self) -> bool {
-        self.last_hole() && self.since_hole_done().is_some_and(|t| t >= RESULT_DELAY)
+        self.last_turn() && self.since_hole_done().is_some_and(|t| t >= RESULT_DELAY)
     }
 
     fn update(&mut self, view: &View, dt: f32) {
@@ -548,7 +645,9 @@ impl Game {
 
     /// The axle squeaks twice a turn, each time the sails pass a half turn.
     fn squeak_windmill(&self, hole_before: usize, tick_before: u32) {
-        let Some(w) = &self.sim.hole().windmill else { return };
+        let Some(w) = &self.sim.hole().windmill else {
+            return;
+        };
         if self.hole != hole_before {
             return;
         }
@@ -562,7 +661,12 @@ impl Game {
         match self.sim.phase() {
             Phase::Ready => {
                 self.turn_windmill(dt);
-                self.handle_aim(view);
+                if self.my_turn() {
+                    self.handle_aim(view);
+                } else {
+                    self.drag_start = None;
+                    self.watch_shot();
+                }
             }
             Phase::Rolling => self.advance(dt),
             Phase::Holed | Phase::OutOfStrokes => {
@@ -574,9 +678,9 @@ impl Game {
                     }
                 }
                 self.finish_hole_once();
-                if !self.last_hole() {
+                if !self.last_turn() {
                     if self.since_hole_done().is_some_and(|t| t >= NEXT_HOLE_DELAY) {
-                        self.next_hole();
+                        self.next_turn();
                     }
                 } else if self.showing_result() {
                     self.report_once();
@@ -616,11 +720,33 @@ impl Game {
         {
             // Record where the sails are, so the server sees the same timing.
             let shot = Shot::timed(shot.angle, shot.power, self.sim.tick() as u16);
-            self.sim.shoot(shot).expect("ball is ready");
-            page::sound(page::Sound::Putt, frac);
-            self.shots[self.hole].push(shot);
-            self.accumulator = 0.0;
+            if self.live.is_some() {
+                let index = self.cards[self.player()].shots[self.hole].len();
+                page::live_shot(self.hole, index, shot);
+            }
+            self.play(shot, frac);
         }
+    }
+
+    /// The other player's next shot, once it comes from the server.
+    fn watch_shot(&mut self) {
+        if let Some(s) = page::live_take_shot(false)
+            && s.seat == self.player()
+        {
+            // Their drag fraction, from the power (see drag_to_shot).
+            let frac = ((s.shot.power as f32 + 1.0) / 256.0).powi(2);
+            self.play(s.shot, frac);
+        }
+    }
+
+    fn play(&mut self, shot: Shot, frac: f32) {
+        if self.sim.shoot(shot).is_err() {
+            return;
+        }
+        page::sound(page::Sound::Putt, frac);
+        let p = self.player();
+        self.cards[p].shots[self.hole].push(shot);
+        self.accumulator = 0.0;
     }
 
     /// Run as many fixed steps as real time allows. Rendering speed never
@@ -670,10 +796,14 @@ impl Game {
             Some(Exit::dropped(page::Sound::Cheer))
         } else if event == StepEvent::Stopped {
             // Came to rest over the ramp on no target.
-            Some(Exit::new(miss_exit(gate, ball), 0.0, MISS_ACCEL, page::Sound::Trombone))
+            Some(Exit::new(
+                miss_exit(gate, ball),
+                0.0,
+                MISS_ACCEL,
+                page::Sound::Trombone,
+            ))
         } else {
-            trough_exit(hole, ball)
-                .map(|run| Exit::new(run, TROUGH_SPEED, 0.0, page::Sound::Clap))
+            trough_exit(hole, ball).map(|run| Exit::new(run, TROUGH_SPEED, 0.0, page::Sound::Clap))
         }
     }
 
@@ -682,15 +812,21 @@ impl Game {
     fn finish_hole_once(&mut self) {
         if self.hole_done_at.is_none() {
             self.hole_done_at = Some(get_time());
-            self.outcomes
+            let p = self.player();
+            self.cards[p]
+                .outcomes
                 .push(self.sim.outcome().expect("hole is over"));
         }
     }
 
-    fn next_hole(&mut self) {
-        self.hole += 1;
+    /// The next player on this hole, or the next hole.
+    fn next_turn(&mut self) {
+        self.turn += 1;
+        if self.turn == self.cards.len() {
+            self.turn = 0;
+            self.hole += 1;
+        }
         self.sim = Sim::new(self.course.holes[self.hole]);
-        self.shots.push(Vec::new());
         self.drag_start = None;
         self.hole_done_at = None;
         self.hole_started_at = get_time();
@@ -709,13 +845,29 @@ impl Game {
             return;
         }
         self.reported = true;
+        if let Some(live) = &self.live {
+            let players: Vec<(&str, &[Outcome])> = live
+                .names
+                .iter()
+                .zip(&self.cards)
+                .map(|(n, c)| (n.as_str(), c.outcomes.as_slice()))
+                .collect();
+            page::round_over(&page::live_json(
+                self.course.version,
+                &self.pars(),
+                live.me,
+                &players,
+            ));
+            return;
+        }
         let (title, detail, good) = self.result_text();
+        let card = &self.cards[0];
         let holes: Vec<page::HoleResult> = self
             .course
             .holes
             .iter()
-            .zip(&self.shots)
-            .zip(&self.outcomes)
+            .zip(&card.shots)
+            .zip(&card.outcomes)
             .map(|((h, shots), &outcome)| page::HoleResult {
                 par: h.par,
                 shots,
@@ -733,10 +885,11 @@ impl Game {
 
     /// Headline, score line, and whether it's a good score (par or better).
     fn result_text(&self) -> (String, String, bool) {
+        let outcomes = &self.cards[0].outcomes;
         let par = self.course.par();
-        let strokes: u32 = self.outcomes.iter().map(|o| o.strokes as u32).sum();
-        let holed = self.outcomes.iter().all(|o| o.holed);
-        let title = round_title(&self.pars(), &self.outcomes);
+        let strokes: u32 = outcomes.iter().map(|o| o.strokes as u32).sum();
+        let holed = outcomes.iter().all(|o| o.holed);
+        let title = round_title(&self.pars(), outcomes);
         let detail = if holed {
             format!("{} - par {par}", plural(strokes, "stroke"))
         } else {
@@ -756,6 +909,7 @@ impl Game {
         scenery.draw_over(view, hole, self.sim.tick());
         self.draw_aim(view);
         self.draw_hud(view, fonts);
+        self.draw_turn(view, fonts);
         self.draw_banner(view, fonts);
         // On the web the page draws the result over the game.
         if self.showing_result() && !page::HAS_PAGE {
@@ -864,10 +1018,53 @@ impl Game {
         );
     }
 
+    /// In a live game, whose go it is: "Your turn", or the other player's.
+    fn whose_turn(&self) -> Option<String> {
+        let live = self.live.as_ref()?;
+        Some(if self.my_turn() {
+            "Your turn".to_owned()
+        } else {
+            format!("{}'s turn", live.names[self.player()])
+        })
+    }
+
+    /// In a live game, a band along the bottom saying whose go it is, and
+    /// if the other player has closed the game.
+    fn draw_turn(&self, view: &View, fonts: &Fonts) {
+        let (Some(live), Some(turn)) = (&self.live, self.whose_turn()) else {
+            return;
+        };
+        if self.showing_result() {
+            return;
+        }
+        let them = &live.names[1 - live.me];
+        let text = if page::live_away() {
+            format!("{turn} - {them} has left, waiting for them to come back")
+        } else if !self.my_turn() && self.sim.phase() == Phase::Ready {
+            format!("Waiting for {them} to putt")
+        } else {
+            turn
+        };
+        let ui = view.ui;
+        let mut size = 20.0 * ui;
+        let room = screen_width() - 2.0 * SCREEN_MARGIN;
+        size = size.min(size * room / text_width(&fonts.bold, &text, size));
+        let h = 36.0 * ui;
+        let top = screen_height() - h;
+        draw_rectangle(0.0, top, screen_width(), h, HUD_BAND);
+        draw_centered(
+            &fonts.bold,
+            &text,
+            top + h / 2.0 + size * 0.33,
+            size,
+            HUD_TEXT,
+        );
+    }
+
     /// "Hole 2 / Par 2" across the middle as each hole of a longer course
-    /// starts, fading out.
+    /// starts, fading out. In a live game, also whose turn it is.
     fn draw_banner(&self, view: &View, fonts: &Fonts) {
-        if self.course.holes.len() < 2 {
+        if self.course.holes.len() < 2 && self.live.is_none() {
             return;
         }
         let t = get_time() - self.hole_started_at;
@@ -892,7 +1089,10 @@ impl Game {
             46.0 * ui,
             Color { a: fade, ..WHITE },
         );
-        let par = format!("Par {}", self.sim.hole().par);
+        let mut par = format!("Par {}", self.sim.hole().par);
+        if let Some(turn) = self.whose_turn() {
+            par = format!("{par} - {turn}");
+        }
         draw_centered(
             &fonts.regular,
             &par,
@@ -930,6 +1130,11 @@ async fn main() {
     let scenery = Scenery::new();
     let mut game = Game::new(page::challenge_course().unwrap_or(golf::LATEST_COURSE));
     loop {
+        // A live game starts once the page has both players in.
+        if let Some(start) = page::live_start() {
+            game = Game::live(start);
+            game.catch_up();
+        }
         // Refit every frame so window resizes and phone rotation just work.
         let view = View::fit(game.sim.hole());
         game.update(&view, get_frame_time());

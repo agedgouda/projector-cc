@@ -1,5 +1,7 @@
-//! Minigolf challenge server: serves the game, replays and signs rounds, and
-//! gives challenge links a preview card. Stores nothing.
+//! Minigolf challenge server: serves the game, replays and signs rounds,
+//! gives challenge links a preview card, and runs live two-player games.
+//! Nothing is written to disk; live games are held in memory while they're
+//! played (see live.rs).
 //!
 //! Environment:
 //! - `GOLF_TOKEN_KEY` (required): secret for signing tokens, at least 32
@@ -14,6 +16,7 @@
 
 mod app;
 mod assets;
+mod live;
 mod page;
 mod token;
 
@@ -55,6 +58,16 @@ async fn main() {
         signer,
         assets,
         public_url,
+        live: live::Rooms::default(),
+    });
+    // Drop live games once idle.
+    let sweeper = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            every.tick().await;
+            sweeper.live.sweep();
+        }
     });
     let host: IpAddr = match env::var("HOST") {
         Ok(h) => h

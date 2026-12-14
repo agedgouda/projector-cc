@@ -92,6 +92,10 @@ once; it should end with "deployed".
 Push to `master`. If a build fails its tests or doesn't start, the server
 keeps running the previous one.
 
+Live two-player games are held in the server's memory, so a deploy ends any
+being played; their players see "That game has ended". Challenge links are
+unaffected.
+
 Manual rollback, on the server:
 
 ```

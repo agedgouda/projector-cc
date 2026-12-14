@@ -40,6 +40,14 @@ pub fn challenge_card(public_url: &str, token: &str, round: &Round) -> Card {
     }
 }
 
+pub fn live_card(public_url: &str, id: &str, host: &str) -> Card {
+    Card {
+        title: format!("{host} invited you to a live round of minigolf"),
+        description: DESCRIPTION.to_owned(),
+        url: format!("{public_url}/g/{id}"),
+    }
+}
+
 /// The path part of the public URL, with a trailing slash: "/golf/" for
 /// `https://example.com/golf`, "/" for `http://localhost:8080`.
 pub fn base_path(public_url: &str) -> String {
@@ -51,18 +59,25 @@ pub fn base_path(public_url: &str) -> String {
 /// `index.html` with a `<base>` so its files load from the right place on
 /// any page (including `/c/TOKEN`, and when the site lives under a path),
 /// plus the card's tags (and the challenge token, for the game).
-/// For a challenge page: the token, and the course it was played on.
-pub struct Challenge<'a> {
-    pub token: &'a str,
-    pub course_version: u8,
+/// What the page tells the game beyond the card, in a `<meta>` tag.
+pub enum Extra<'a> {
+    None,
+    /// A challenge link: the token, and the course it was played on.
+    Challenge {
+        token: &'a str,
+        course_version: u8,
+    },
+    /// A live game's invite link: its id, course, and who made it.
+    Live {
+        id: &'a str,
+        course_version: u8,
+        host: &'a str,
+    },
+    /// A line for the start screen, such as why a link didn't work.
+    Note(&'a str),
 }
 
-pub fn render(
-    index_html: &str,
-    public_url: &str,
-    card: &Card,
-    challenge: Option<Challenge>,
-) -> String {
+pub fn render(index_html: &str, public_url: &str, card: &Card, extra: Extra) -> String {
     let title = escape(&card.title);
     let description = escape(&card.description);
     let url = escape(&card.url);
@@ -82,12 +97,28 @@ pub fn render(
 <meta name="twitter:image" content="{image}">
 "#
     );
-    if let Some(c) = challenge {
-        tags.push_str(&format!(
-            "<meta name=\"golf-challenge\" content=\"{}\" data-course=\"{}\">\n",
-            escape(c.token),
-            c.course_version
-        ));
+    match extra {
+        Extra::None => {}
+        Extra::Challenge {
+            token,
+            course_version,
+        } => tags.push_str(&format!(
+            "<meta name=\"golf-challenge\" content=\"{}\" data-course=\"{course_version}\">\n",
+            escape(token),
+        )),
+        Extra::Live {
+            id,
+            course_version,
+            host,
+        } => tags.push_str(&format!(
+            "<meta name=\"golf-live\" content=\"{}\" data-course=\"{course_version}\" data-host=\"{}\">\n",
+            escape(id),
+            escape(host),
+        )),
+        Extra::Note(text) => tags.push_str(&format!(
+            "<meta name=\"golf-note\" content=\"{}\">\n",
+            escape(text)
+        )),
     }
     let with_title = index_html.replacen(
         "<title>Minigolf</title>",
@@ -146,11 +177,11 @@ mod tests {
     #[test]
     fn render_adds_tags_and_token() {
         let card = home_card("https://golf.example");
-        let challenge = Challenge {
+        let challenge = Extra::Challenge {
             token: "abc_-1",
             course_version: 2,
         };
-        let html = render(INDEX, "https://golf.example", &card, Some(challenge));
+        let html = render(INDEX, "https://golf.example", &card, challenge);
         assert!(
             html.contains(r#"<meta property="og:image" content="https://golf.example/og.png">"#)
         );
@@ -160,11 +191,33 @@ mod tests {
     }
 
     #[test]
+    fn live_invite_has_its_tag() {
+        let card = live_card("https://golf.example", "ID", "Sam");
+        assert_eq!(card.title, "Sam invited you to a live round of minigolf");
+        let extra = Extra::Live {
+            id: "ID",
+            course_version: 4,
+            host: "Sam",
+        };
+        let html = render(INDEX, "https://golf.example", &card, extra);
+        assert!(
+            html.contains(
+                r#"<meta name="golf-live" content="ID" data-course="4" data-host="Sam">"#
+            )
+        );
+    }
+
+    #[test]
     fn base_follows_the_public_path() {
         assert_eq!(base_path("https://project-console.com/golf"), "/golf/");
         assert_eq!(base_path("https://project-console.com/golf/"), "/golf/");
         assert_eq!(base_path("http://localhost:8080"), "/");
-        let html = render(INDEX, "https://x.example/golf", &home_card("p"), None);
+        let html = render(
+            INDEX,
+            "https://x.example/golf",
+            &home_card("p"),
+            Extra::None,
+        );
         assert!(html.starts_with("<html><head>\n<base href=\"/golf/\">"));
     }
 
@@ -175,7 +228,7 @@ mod tests {
             description: "&".into(),
             url: "u".into(),
         };
-        let html = render(INDEX, "p", &card, None);
+        let html = render(INDEX, "p", &card, Extra::None);
         assert!(!html.contains("<script>"));
         assert!(html.contains("a&quot;&gt;&lt;script&gt;"));
     }

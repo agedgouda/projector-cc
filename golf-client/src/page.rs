@@ -47,6 +47,47 @@ pub fn round_json(
     )
 }
 
+/// A finished live game, as JSON for the page: each player's name and
+/// score per hole, in seat order, and which seat is this player's.
+pub fn live_json(
+    course_version: u8,
+    pars: &[u8],
+    me: usize,
+    players: &[(&str, &[golf_core::Outcome])],
+) -> String {
+    let list = |xs: Vec<String>| xs.join(",");
+    let players_json: Vec<String> = players
+        .iter()
+        .map(|(name, outcomes)| {
+            format!(
+                r#"{{"name":"{}","strokes":[{}],"holed":{}}}"#,
+                json_escape(name),
+                list(outcomes.iter().map(|o| o.strokes.to_string()).collect()),
+                outcomes.iter().all(|o| o.holed),
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"live":true,"course_version":{course_version},"me":{me},"pars":[{}],"players":[{}]}}"#,
+        list(pars.iter().map(u8::to_string).collect()),
+        players_json.join(","),
+    )
+}
+
+/// A shot from the live game's event stream.
+pub struct LiveShot {
+    pub seat: usize,
+    pub shot: golf_core::Shot,
+}
+
+/// The page has both players in a live game, and the game should start.
+pub struct LiveStart {
+    /// This player's seat.
+    pub me: usize,
+    pub course_version: u8,
+    pub names: [String; 2],
+}
+
 fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
@@ -59,6 +100,11 @@ mod imp {
         fn golf_page_round_over(json: *const u8, len: u32);
         fn golf_page_take_restart() -> u32;
         fn golf_page_sound(kind: u32, strength: f32);
+        fn golf_page_live_start() -> u32;
+        fn golf_page_live_name(seat: u32, buf: *mut u8, cap: u32) -> u32;
+        fn golf_page_live_take_shot(out: *mut u32, caught_up_only: u32) -> u32;
+        fn golf_page_live_shot(hole: u32, index: u32, angle: u32, power: u32, tick: u32);
+        fn golf_page_live_away() -> u32;
     }
 
     /// The page shows the result screen.
@@ -82,6 +128,54 @@ mod imp {
     /// Play a sound (see `Sound`) at a strength from 0 to 1.
     pub fn sound(kind: super::Sound, strength: f32) {
         unsafe { golf_page_sound(kind as u32, strength) }
+    }
+
+    /// Once both players are in a live game: who this player is.
+    pub fn live_start() -> Option<super::LiveStart> {
+        let seat = unsafe { golf_page_live_start() };
+        if seat == 0 {
+            return None;
+        }
+        let name = |s: u32| {
+            let mut buf = [0u8; 64];
+            let n = unsafe { golf_page_live_name(s, buf.as_mut_ptr(), buf.len() as u32) };
+            String::from_utf8_lossy(&buf[..(n as usize).min(buf.len())]).into_owned()
+        };
+        Some(super::LiveStart {
+            me: seat as usize - 1,
+            course_version: challenge_course().unwrap_or(golf_core::LATEST_COURSE),
+            names: [name(0), name(1)],
+        })
+    }
+
+    /// The next shot from the game's stream, if one has come. With
+    /// `caught_up_only`, only shots played before this page opened the game,
+    /// for replaying at once.
+    pub fn live_take_shot(caught_up_only: bool) -> Option<super::LiveShot> {
+        let mut out = [0u32; 4];
+        let got = unsafe { golf_page_live_take_shot(out.as_mut_ptr(), caught_up_only as u32) };
+        (got != 0).then(|| super::LiveShot {
+            seat: out[0] as usize,
+            shot: golf_core::Shot::timed(out[1] as u16, out[2] as u8, out[3] as u16),
+        })
+    }
+
+    /// Send this player's shot, the `index`th on `hole`, to the server.
+    pub fn live_shot(hole: usize, index: usize, shot: golf_core::Shot) {
+        unsafe {
+            golf_page_live_shot(
+                hole as u32,
+                index as u32,
+                shot.angle as u32,
+                shot.power as u32,
+                shot.tick as u32,
+            )
+        }
+    }
+
+    /// The other player has closed the game.
+    pub fn live_away() -> bool {
+        unsafe { golf_page_live_away() != 0 }
     }
 
     /// miniquad checks each JS plugin has a matching export like this.
@@ -110,6 +204,21 @@ mod imp {
 
     /// Native builds are silent.
     pub fn sound(_kind: super::Sound, _strength: f32) {}
+
+    /// Live games need the page.
+    pub fn live_start() -> Option<super::LiveStart> {
+        None
+    }
+
+    pub fn live_take_shot(_caught_up_only: bool) -> Option<super::LiveShot> {
+        None
+    }
+
+    pub fn live_shot(_hole: usize, _index: usize, _shot: golf_core::Shot) {}
+
+    pub fn live_away() -> bool {
+        false
+    }
 }
 
 pub use imp::*;
@@ -170,6 +279,18 @@ mod tests {
         assert_eq!(
             json,
             r#"{"course_version":2,"par":4,"strokes":3,"holed":true,"holes":[{"par":2,"strokes":2,"holed":true,"shots":[[3072,120,0],[2203,202,0]]},{"par":2,"strokes":1,"holed":true,"shots":[[3100,160,120]]}],"title":"Hole in one!","detail":"3 strokes - par 4","good":true}"#
+        );
+    }
+
+    #[test]
+    fn live_json_has_both_players() {
+        let o = |strokes, holed| Outcome { strokes, holed };
+        let sam = [o(2, true), o(1, true)];
+        let alex = [o(1, true), o(11, false)];
+        let json = live_json(2, &[2, 2], 1, &[("Sam", &sam), ("Alex", &alex)]);
+        assert_eq!(
+            json,
+            r#"{"live":true,"course_version":2,"me":1,"pars":[2,2],"players":[{"name":"Sam","strokes":[2,1],"holed":true},{"name":"Alex","strokes":[1,11],"holed":false}]}"#
         );
     }
 }

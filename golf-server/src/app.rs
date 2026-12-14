@@ -1,8 +1,9 @@
-//! Routes. The server keeps no data: everything about a round is in its token.
+//! Routes. Nothing about a challenge round is kept: it's all in its token.
+//! Live games are held in memory while they're played (see live.rs).
 
 use crate::{
     assets::Assets,
-    page,
+    live, page,
     token::{Round, Signer, TokenError},
 };
 use axum::{
@@ -23,13 +24,19 @@ pub struct AppState {
     /// e.g. https://example.com/golf, no trailing slash. Used in share links
     /// and preview cards, which need absolute URLs.
     pub public_url: String,
+    pub live: live::Rooms,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/c/{token}", get(challenge_page))
+        .route("/g/{id}", get(live_page))
         .route("/verify", post(verify))
+        .route("/live", post(live::create))
+        .route("/live/{id}/join", post(live::join))
+        .route("/live/{id}/shot", post(live::shot))
+        .route("/live/{id}/events", get(live::events))
         .route("/healthz", get(|| async { "ok" }))
         .route("/{file}", get(asset))
         .layer(DefaultBodyLimit::max(4 * 1024))
@@ -58,18 +65,18 @@ async fn security_headers(mut res: Response) -> Response {
 // ---------------------------------------------------------------------------
 // Pages and files
 
-fn page_response(
-    state: &AppState,
-    card: &page::Card,
-    challenge: Option<page::Challenge>,
-) -> Response {
+fn page_response(state: &AppState, card: &page::Card, extra: page::Extra) -> Response {
     let index = state.assets.text("index.html").unwrap_or_default();
-    let html = page::render(index, &state.public_url, card, challenge);
+    let html = page::render(index, &state.public_url, card, extra);
     ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
 }
 
 async fn home(State(state): State<Arc<AppState>>) -> Response {
-    page_response(&state, &page::home_card(&state.public_url), None)
+    page_response(
+        &state,
+        &page::home_card(&state.public_url),
+        page::Extra::None,
+    )
 }
 
 /// A shared challenge link. A bad or outdated token still gets the game, just
@@ -78,14 +85,38 @@ async fn challenge_page(State(state): State<Arc<AppState>>, Path(token): Path<St
     match state.signer.decode(&token) {
         Ok(round) => {
             let card = page::challenge_card(&state.public_url, &token, &round);
-            let challenge = page::Challenge {
+            let challenge = page::Extra::Challenge {
                 token: &token,
                 course_version: round.course_version,
             };
-            page_response(&state, &card, Some(challenge))
+            page_response(&state, &card, challenge)
         }
         Err(_) => {
-            let mut res = page_response(&state, &page::home_card(&state.public_url), None);
+            let home = page::home_card(&state.public_url);
+            let mut res = page_response(&state, &home, page::Extra::None);
+            *res.status_mut() = StatusCode::NOT_FOUND;
+            res
+        }
+    }
+}
+
+/// A live game's invite link. Once the game is over or gone, the game's
+/// start screen, with a note saying so.
+async fn live_page(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    match state.live.invite(&id) {
+        Some((host, course_version)) => {
+            let card = page::live_card(&state.public_url, &id, &host);
+            let extra = page::Extra::Live {
+                id: &id,
+                course_version,
+                host: &host,
+            };
+            page_response(&state, &card, extra)
+        }
+        None => {
+            let home = page::home_card(&state.public_url);
+            let note = page::Extra::Note("That game has ended.");
+            let mut res = page_response(&state, &home, note);
             *res.status_mut() = StatusCode::NOT_FOUND;
             res
         }
@@ -157,7 +188,7 @@ pub enum Verdict {
 }
 
 #[derive(Debug)]
-pub struct ApiError(StatusCode, String);
+pub struct ApiError(pub StatusCode, pub String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -169,7 +200,7 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn bad_request(msg: impl ToString) -> ApiError {
+pub fn bad_request(msg: impl ToString) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg.to_string())
 }
 
@@ -251,6 +282,7 @@ mod tests {
             signer: Signer::new(&test_key()).unwrap(),
             assets: Assets::from_files(&[("index.html", INDEX), ("hole.webp", b"img")]),
             public_url: "https://golf.example".to_owned(),
+            live: live::Rooms::default(),
         })
     }
 

@@ -201,6 +201,58 @@
   .secondary { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
   #again { align-self: center; padding: 13px 44px; }
   .status { min-height: 1.3em; font-size: 15px; }
+
+  /* Start, live-game and join screens. */
+  .note { font-size: 15px; font-weight: 700; color: var(--red); }
+  .note[hidden], button[hidden] { display: none; }
+  .small { font-size: 14px; opacity: 0.8; }
+  form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .sheet input {
+    font: inherit;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    padding: 10px 12px;
+    border: 1.5px solid var(--ink);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--ink);
+    min-width: 0;
+  }
+  .sheet input[readonly] { font-size: 14px; background: transparent; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .row button, .row .button { font-size: 14px; padding: 10px 6px; }
+  .button {
+    display: inline-block;
+    box-sizing: border-box;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-radius: 999px;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .plain {
+    background: transparent;
+    color: var(--ink);
+    font-size: 14px;
+    padding: 4px;
+    text-decoration: underline;
+    text-transform: none;
+    letter-spacing: 0;
+  }
 </style>
 </head>
 <body>
@@ -222,6 +274,87 @@
   </div>
 </div>
 
+<div id="start" class="sheet" role="dialog" aria-modal="true" aria-labelledby="start-title" hidden>
+  <div class="card">
+    <header class="card-head">
+      <img src="logo.png" alt="" width="40" height="40">
+      <div>
+        <p class="club">Project Console Country Club</p>
+        <p class="card-sub">Official score card</p>
+      </div>
+    </header>
+    <p id="start-note" class="note" hidden></p>
+    <h1 id="start-title" class="sentence">How many players?</h1>
+    <button id="start-one" class="primary">1 Player</button>
+    <button id="start-two" class="secondary">2 Players</button>
+    <p class="small">With two, you each play on your own device and take turns, a hole at a time.</p>
+  </div>
+</div>
+
+<div id="host" class="sheet" role="dialog" aria-modal="true" aria-labelledby="host-title" hidden>
+  <div class="card">
+    <header class="card-head">
+      <img src="logo.png" alt="" width="40" height="40">
+      <div>
+        <p class="club">Project Console Country Club</p>
+        <p class="card-sub">Official score card</p>
+      </div>
+    </header>
+    <p class="eyebrow">2 Players</p>
+    <h1 id="host-title" class="sentence">Play live with a friend</h1>
+    <form id="host-form">
+      <label class="field">Your name
+        <input id="host-name" class="name" maxlength="16" autocomplete="nickname" enterkeyhint="go" required>
+      </label>
+      <button class="primary">Start a game</button>
+    </form>
+    <p id="host-status" class="status" role="status"></p>
+    <button id="host-back" class="plain">Back</button>
+  </div>
+</div>
+
+<div id="lobby" class="sheet" role="dialog" aria-modal="true" aria-labelledby="lobby-title" hidden>
+  <div class="card">
+    <header class="card-head">
+      <img src="logo.png" alt="" width="40" height="40">
+      <div>
+        <p class="club">Project Console Country Club</p>
+        <p class="card-sub">Official score card</p>
+      </div>
+    </header>
+    <p class="eyebrow">2 Players</p>
+    <h1 id="lobby-title" class="sentence">Send your friend this link</h1>
+    <input id="lobby-link" readonly aria-label="Link to the game">
+    <div class="row">
+      <a id="lobby-email" class="button secondary">Email</a>
+      <button id="lobby-share" class="secondary" hidden>Share</button>
+      <button id="lobby-copy" class="secondary">Copy</button>
+    </div>
+    <p id="lobby-status" class="status" role="status">Waiting for your friend to join…</p>
+  </div>
+</div>
+
+<div id="join" class="sheet" role="dialog" aria-modal="true" aria-labelledby="join-title" hidden>
+  <div class="card">
+    <header class="card-head">
+      <img src="logo.png" alt="" width="40" height="40">
+      <div>
+        <p class="club">Project Console Country Club</p>
+        <p class="card-sub">Official score card</p>
+      </div>
+    </header>
+    <p class="eyebrow">2 Players</p>
+    <h1 id="join-title" class="sentence"></h1>
+    <form id="join-form">
+      <label class="field">Your name
+        <input id="join-name" class="name" maxlength="16" autocomplete="nickname" enterkeyhint="go" required>
+      </label>
+      <button class="primary">Join the game</button>
+    </form>
+    <p id="join-status" class="status" role="status"></p>
+  </div>
+</div>
+
 <div id="result" class="sheet" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
   <div class="card">
     <header class="card-head">
@@ -236,7 +369,7 @@
       <thead id="grid-head"></thead>
       <tbody id="grid-body"></tbody>
       <tfoot>
-        <tr class="invite">
+        <tr id="invite-row" class="invite">
           <td id="invite-cell"><a id="invite" aria-disabled="true">Challenge a friend</a></td>
         </tr>
       </tfoot>
@@ -271,7 +404,8 @@
     name: "golf_page",
     version: 1,
     register_plugin: (importObject) => {
-      importObject.env.golf_page_course_version = () => (challenge ? challenge.course : 0);
+      importObject.env.golf_page_course_version = () =>
+        challenge ? challenge.course : live ? live.course : 0;
       importObject.env.golf_page_round_over = (ptr, len) => {
         const bytes = new Uint8Array(wasm_memory.buffer, ptr, len);
         showResult(JSON.parse(new TextDecoder().decode(bytes)));
@@ -282,6 +416,27 @@
         restart = 0;
         return r;
       };
+      importObject.env.golf_page_live_start = () => {
+        const s = liveStart;
+        liveStart = 0;
+        return s;
+      };
+      importObject.env.golf_page_live_name = (seat, ptr, cap) => {
+        const b = new TextEncoder().encode((live && live.names[seat]) || "");
+        const n = Math.min(b.length, cap);
+        new Uint8Array(wasm_memory.buffer, ptr, n).set(b.subarray(0, n));
+        return n;
+      };
+      importObject.env.golf_page_live_take_shot = (ptr, caughtUpOnly) => {
+        const s = liveQueue[0];
+        if (!s || (caughtUpOnly && !s.caughtUp)) return 0;
+        liveQueue.shift();
+        new Uint32Array(wasm_memory.buffer, ptr, 4).set([s.seat, ...s.shot]);
+        return 1;
+      };
+      importObject.env.golf_page_live_shot = (hole, index, a, p, t) => sendShot(hole, index, [a, p, t]);
+      importObject.env.golf_page_live_away = () =>
+        live && liveStarted && !liveHere[1 - live.seat] ? 1 : 0;
     },
   });
 
@@ -575,10 +730,8 @@
 
   // -- server -------------------------------------------------------------
 
-  async function verify(r) {
-    const body = { course_version: r.course_version, holes: r.holes.map((h) => h.shots) };
-    if (challenge) body.challenge = challenge.token;
-    const res = await fetch("verify", {
+  async function postJson(path, body) {
+    const res = await fetch(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -587,9 +740,16 @@
     if (!res.ok) {
       const err = new Error(data.error || `the server answered ${res.status}`);
       err.fromServer = true;
+      err.status = res.status;
       throw err;
     }
     return data;
+  }
+
+  function verify(r) {
+    const body = { course_version: r.course_version, holes: r.holes.map((h) => h.shots) };
+    if (challenge) body.challenge = challenge.token;
+    return postJson("verify", body);
   }
 
   // Offline and server down read differently from the server saying no.
@@ -609,6 +769,7 @@
   const isAce = (r) => r.holes.some((h) => h.holed && h.strokes === 1);
 
   function showResult(r) {
+    if (r.live) return showLiveResult(r);
     round = r;
     const id = ++roundId;
     // Only a hole in one gets its name written on the card.
@@ -738,6 +899,11 @@
   }
 
   $("again").addEventListener("click", () => {
+    // After a live game, back to the start screen for a new one.
+    if (liveDone) {
+      location.href = document.baseURI;
+      return;
+    }
     $("result").hidden = true;
     round = null;
     roundId++;
@@ -745,6 +911,215 @@
     welcome();
     $("glcanvas").focus();
   });
+
+  // -- live two-player games ----------------------------------------------
+  // The server holds the game (golf-server/src/live.rs) and streams its
+  // events: who joined, and every shot. Shots go to the game, which replays
+  // them with the same physics, so the other player's ball rolls here just
+  // as it rolled for them. Each browser keeps its seat's key, so a reload
+  // picks the game up where it was.
+
+  const liveMeta = document.querySelector('meta[name="golf-live"]');
+  const noteMeta = document.querySelector('meta[name="golf-note"]');
+  let live = null;        // { id, seat, key, course, names }
+  let liveStart = 0;      // seat + 1, for the game to take once
+  const liveQueue = [];   // shots for the game: { seat, shot, caughtUp }
+  let liveSeen = -1;      // last event number handled
+  let liveSynced = false; // past the events from before this page opened
+  let liveHere = [true, true];
+  let liveStarted = false;
+  let liveDone = false;
+  let liveStream = null;
+
+  const SHEETS = ["start", "host", "lobby", "join"];
+  function showSheet(id) {
+    for (const s of SHEETS) $(s).hidden = s !== id;
+  }
+
+  function showStart(note) {
+    $("start-note").textContent = note || "";
+    $("start-note").hidden = !note;
+    showSheet("start");
+  }
+
+  const store = {
+    get(k) {
+      try { return JSON.parse(localStorage.getItem(k)); } catch { return null; }
+    },
+    set(k, v) {
+      try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
+    },
+  };
+
+  function startLive(id, seat, key, course) {
+    live = { id, seat, key, course, names: [null, null] };
+    store.set(`golf-live:${id}`, { seat, key });
+    history.replaceState(null, "", new URL(`g/${id}`, document.baseURI));
+    setLobbyLink(new URL(`g/${id}`, document.baseURI).href);
+    liveStream = new EventSource(`live/${id}/events?key=${encodeURIComponent(key)}`);
+    liveStream.onmessage = (e) => onLiveEvent(JSON.parse(e.data));
+    // Dropped connections reconnect by themselves; refused ones close.
+    liveStream.onerror = () => {
+      if (liveStream.readyState === EventSource.CLOSED) liveGone();
+    };
+  }
+
+  function onLiveEvent(ev) {
+    if (ev.t === "gone") return liveGone();
+    if (ev.t === "presence") {
+      liveHere = ev.here;
+      return;
+    }
+    if (ev.t === "sync") {
+      if (!liveSynced) {
+        liveSynced = true;
+        maybeStartLive();
+      }
+      return;
+    }
+    if (ev.n <= liveSeen) return; // seen before a reconnect
+    liveSeen = ev.n;
+    if (ev.t === "joined") {
+      live.names[ev.seat] = ev.name;
+      if (liveSynced) maybeStartLive();
+    } else if (ev.t === "shot") {
+      // This player's own shots are already played here, except ones from
+      // before the page opened, which the game replays to catch up.
+      if (liveSynced && ev.seat === live.seat) return;
+      liveQueue.push({ seat: ev.seat, shot: ev.shot, caughtUp: !liveSynced });
+    }
+  }
+
+  function maybeStartLive() {
+    if (liveStarted) return;
+    if (!live.names[0] || !live.names[1]) {
+      showSheet("lobby");
+      return;
+    }
+    liveStarted = true;
+    showSheet(null);
+    liveStart = live.seat + 1;
+    welcome();
+    $("glcanvas").focus();
+  }
+
+  function liveGone() {
+    if (liveStream) liveStream.close();
+    if (liveDone) return; // the score card stays up
+    // An id no game has: the server's page for an ended game.
+    location.href = new URL("g/ended", document.baseURI).href;
+  }
+
+  // This player's shots go to the server in order. A dropped connection
+  // retries; if the server refuses one, this page is out of step with the
+  // game, so it reloads and catches up from the server's copy.
+  let shotQueue = Promise.resolve();
+  function sendShot(hole, index, shot) {
+    const body = { key: live.key, hole, index, shot };
+    shotQueue = shotQueue.then(() => postShot(body));
+  }
+  async function postShot(body) {
+    for (let wait = 500; ; wait = Math.min(wait * 2, 5000)) {
+      try {
+        await postJson(`live/${live.id}/shot`, body);
+        return;
+      } catch (e) {
+        if (e.status === 404) return liveGone();
+        if (e.fromServer) return location.reload();
+      }
+      await new Promise((ok) => setTimeout(ok, wait));
+    }
+  }
+
+  function setLobbyLink(url) {
+    $("lobby-link").value = url;
+    const subject = "Minigolf at Project Console Country Club";
+    const body = `Play a live round of minigolf with me:\n\n${url}`;
+    $("lobby-email").href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    $("lobby-share").hidden = !navigator.share;
+    $("lobby-share").onclick = () =>
+      navigator.share({ title: subject, text: "Play a live round of minigolf with me", url }).catch(() => {});
+    $("lobby-copy").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        $("lobby-copy").textContent = "Copied";
+      } catch {
+        $("lobby-link").select();
+      }
+    };
+  }
+
+  // Names are remembered on this device for next time.
+  for (const input of document.querySelectorAll("input.name")) {
+    input.value = store.get("golf-name") || "";
+    // The game's own paste handler would swallow it otherwise.
+    input.addEventListener("paste", (e) => e.stopPropagation());
+  }
+
+  $("start-one").addEventListener("click", () => {
+    showSheet(null);
+    $("glcanvas").focus();
+  });
+  $("start-two").addEventListener("click", () => {
+    showSheet("host");
+    $("host-name").focus();
+  });
+  $("host-back").addEventListener("click", () => showStart());
+
+  $("host-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("host-name").value.trim();
+    $("host-status").textContent = "Starting the game…";
+    try {
+      const d = await postJson("live", { name });
+      store.set("golf-name", name);
+      $("host-status").textContent = "";
+      startLive(d.id, d.seat, d.key, d.course_version);
+      showSheet("lobby");
+    } catch (err) {
+      $("host-status").textContent = failure(err);
+    }
+  });
+
+  $("join-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("join-name").value.trim();
+    const id = liveMeta.content;
+    $("join-status").textContent = "Joining…";
+    try {
+      const d = await postJson(`live/${id}/join`, { name });
+      store.set("golf-name", name);
+      $("join-status").textContent = "";
+      startLive(d.id, d.seat, d.key, d.course_version);
+    } catch (err) {
+      if (err.status === 404 || err.status === 409) {
+        history.replaceState(null, "", document.baseURI);
+        showStart(err.status === 404 ? "That game has ended." : "That game already has two players.");
+      } else {
+        $("join-status").textContent = failure(err);
+      }
+    }
+  });
+
+  function showLiveResult(r) {
+    liveDone = true;
+    if (liveStream) liveStream.close();
+    const total = (p) => p.strokes.reduce((a, b) => a + b, 0);
+    const me = r.players[r.me];
+    const them = r.players[1 - r.me];
+    const result = total(me) < total(them) ? "win" : total(me) > total(them) ? "lose" : "draw";
+    $("result-eyebrow").hidden = true;
+    $("result-title").textContent = { win: "You win!", lose: `${them.name} wins`, draw: "It's a draw" }[result];
+    $("result-title").classList.toggle("good", result === "win");
+    $("result-title").hidden = false;
+    players = r.players.map((p) => ({ name: p.name, strokes: p.strokes }));
+    drawGrid({ holes: r.pars.map((par) => ({ par })) });
+    $("invite-row").hidden = true;
+    $("again").textContent = "New game";
+    setStatus("");
+    crowd(result !== "lose");
+    $("result").hidden = false;
+  }
 
   welcome();
 
@@ -755,6 +1130,18 @@
       $("intro").hidden = true;
       $("glcanvas").focus();
     });
+  } else if (liveMeta) {
+    const id = liveMeta.content;
+    const seat = store.get(`golf-live:${id}`);
+    if (seat) {
+      startLive(id, seat.seat, seat.key, Number(liveMeta.dataset.course));
+    } else {
+      $("join-title").textContent = `${liveMeta.dataset.host} invited you to play`;
+      showSheet("join");
+    }
+  } else {
+    if (/\/g\/[^/]+$/.test(location.pathname)) history.replaceState(null, "", document.baseURI);
+    showStart(noteMeta && noteMeta.content);
   }
 
   // The course pictures are decoded by the browser, then copied into the game
