@@ -1,8 +1,8 @@
-# Hosting at about.projecthq.app/golf
+# Hosting at project-console.com/golf
 
 GitHub builds the game on every push to `master` and sends it to the Forge
 server, which only runs it. The game lives in `~/projector-golf`, separate
-from the about.projecthq.app site; nginx sends `/golf/` to it and the rest of
+from the project-console.com site; nginx sends `/golf/` to it and the rest of
 the site is unchanged.
 
 ```
@@ -20,7 +20,7 @@ the site is unchanged.
 ```
 mkdir -p ~/projector-golf && cd ~/projector-golf
 umask 077
-printf 'GOLF_TOKEN_KEY=%s\nPUBLIC_URL=https://about.projecthq.app/golf\nPORT=8090\n' \
+printf 'GOLF_TOKEN_KEY=%s\nPUBLIC_URL=https://project-console.com/golf\nPORT=8090\n' \
   "$(openssl rand -base64 48)" > .env
 ```
 
@@ -79,12 +79,12 @@ Forge > server > Daemons > new daemon:
 
 ### 6. nginx
 
-Forge > about.projecthq.app > Edit Nginx Configuration: paste
+Forge > project-console.com > Edit Nginx Configuration: paste
 `nginx-golf.conf` where it says.
 
 ### 7. Check
 
-`https://about.projecthq.app/golf/healthz` says `ok`. Re-run the workflow
+`https://project-console.com/golf/healthz` says `ok`. Re-run the workflow
 once; it should end with "deployed".
 
 ## Updating

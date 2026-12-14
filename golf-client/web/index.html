@@ -413,6 +413,85 @@
     tone(t + 0.004, 660, 600, 0.12 * v, 0.05);
   }
 
+  // The windmill's dry axle: a thin, wavering squeal that bends up then
+  // sags, made a little different each time.
+  function squeakSound(t) {
+    const dur = 0.28 + Math.random() * 0.12;
+    const base = 1300 + Math.random() * 300;
+    const o = audio.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(base, t);
+    o.frequency.linearRampToValueAtTime(base * 1.35, t + dur * 0.35);
+    o.frequency.linearRampToValueAtTime(base * 1.1, t + dur);
+    // Stick-slip wobble.
+    const lfo = audio.createOscillator();
+    lfo.frequency.value = 28 + Math.random() * 10;
+    const depth = audio.createGain();
+    depth.gain.value = base * 0.04;
+    lfo.connect(depth).connect(o.frequency);
+    const f = audio.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = base * 1.6;
+    f.Q.value = 4;
+    const g = audio.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.09, t + 0.04);
+    g.gain.setValueAtTime(0.09, t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f).connect(g).connect(audio.destination);
+    o.start(t);
+    lfo.start(t);
+    o.stop(t + dur + 0.02);
+    lfo.stop(t + dur + 0.02);
+  }
+
+  // Sad trombone: "wah wah wah waaah", four notes sliding down a semitone
+  // at a time, the last held with a wobble. Each note opens and closes a
+  // low-pass filter for the "wah".
+  function tromboneSound(t) {
+    const notes = [
+      [233.1, 0.42],
+      [220.0, 0.42],
+      [207.7, 0.42],
+      [196.0, 1.3],
+    ];
+    let at = t;
+    notes.forEach(([freq, dur], i) => {
+      const last = i === notes.length - 1;
+      const o = audio.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(freq * 1.03, at);
+      o.frequency.exponentialRampToValueAtTime(freq, at + 0.08);
+      if (last) {
+        o.frequency.setValueAtTime(freq, at + 0.25);
+        o.frequency.exponentialRampToValueAtTime(freq * 0.94, at + dur);
+        const lfo = audio.createOscillator();
+        lfo.frequency.value = 5.5;
+        const depth = audio.createGain();
+        depth.gain.setValueAtTime(0, at);
+        depth.gain.linearRampToValueAtTime(freq * 0.03, at + 0.4);
+        lfo.connect(depth).connect(o.frequency);
+        lfo.start(at);
+        lfo.stop(at + dur + 0.05);
+      }
+      const f = audio.createBiquadFilter();
+      f.type = "lowpass";
+      f.Q.value = 6;
+      f.frequency.setValueAtTime(350, at);
+      f.frequency.linearRampToValueAtTime(1500, at + 0.12);
+      f.frequency.linearRampToValueAtTime(last ? 900 : 500, at + dur * 0.9);
+      const g = audio.createGain();
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(0.22, at + 0.04);
+      g.gain.setValueAtTime(0.22, at + dur * 0.75);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      o.connect(f).connect(g).connect(audio.destination);
+      o.start(at);
+      o.stop(at + dur + 0.05);
+      at += dur + 0.04;
+    });
+  }
+
   // Into the cup: a short fall, a hollow clunk on the bottom, then a few
   // ever smaller, quicker bounces rattling in the plastic cup.
   function cupSound(t) {
@@ -478,6 +557,16 @@
       if (t - lastBlade < 0.05) return;
       lastBlade = t;
       bladeSound(t, s);
+    } else if (kind === 5) {
+      squeakSound(t);
+    } else if (kind === 6) {
+      // Final hole, corner cup: cheers.
+      if (samples.applause) sample(t, samples.applause, 0.9, 0.02);
+    } else if (kind === 7) {
+      // Final hole, a trough: clapping.
+      if (samples.clap) sample(t, samples.clap, 0.7, 0.02);
+    } else if (kind === 8) {
+      tromboneSound(t);
     } else if (kind === 3) {
       if (samples.cup) sample(t, samples.cup, 1, 0.02);
       else cupSound(t);

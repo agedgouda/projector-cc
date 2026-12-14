@@ -126,6 +126,14 @@ pub enum Sound {
     Cup = 3,
     /// Ball hits a windmill blade; strength is how hard.
     Blade = 4,
+    /// The windmill's axle creaks as the sails come round.
+    Squeak = 5,
+    /// Final hole, into a corner cup: the crowd cheers.
+    Cheer = 6,
+    /// Final hole, down a trough: clapping.
+    Clap = 7,
+    /// Final hole, missed everything: a sad trombone.
+    Trombone = 8,
 }
 
 #[cfg(test)]

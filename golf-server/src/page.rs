@@ -161,8 +161,8 @@ mod tests {
 
     #[test]
     fn base_follows_the_public_path() {
-        assert_eq!(base_path("https://about.projecthq.app/golf"), "/golf/");
-        assert_eq!(base_path("https://about.projecthq.app/golf/"), "/golf/");
+        assert_eq!(base_path("https://project-console.com/golf"), "/golf/");
+        assert_eq!(base_path("https://project-console.com/golf/"), "/golf/");
         assert_eq!(base_path("http://localhost:8080"), "/");
         let html = render(INDEX, "https://x.example/golf", &home_card("p"), None);
         assert!(html.starts_with("<html><head>\n<base href=\"/golf/\">"));

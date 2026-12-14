@@ -29,6 +29,16 @@ const RESULT_DELAY: f64 = 0.6;
 const NEXT_HOLE_DELAY: f64 = 1.4;
 /// How long the "Hole 2" banner shows at the start of a hole.
 const BANNER_TIME: f64 = 1.6;
+/// On the final hole, how long after the drop the crowd reacts.
+const REACTION_DELAY: f64 = 0.35;
+/// And how long the reaction plays before the score card comes up.
+const REACTION_TIME: f64 = 2.2;
+/// Speed of a ball running along a trough to its drain, units per second.
+const TROUGH_SPEED: f32 = 140.0;
+/// How hard a miss rolls back down the cage floor to the hill, units/s².
+const MISS_ACCEL: f32 = 420.0;
+/// The ball shrinks out of sight over this much of the end of its exit.
+const DROP_SHRINK: f32 = 8.0;
 
 const SCREEN_MARGIN: f32 = 12.0;
 const HUD_HEIGHT: f32 = 44.0;
@@ -272,6 +282,13 @@ fn draw_centered(font: &Font, text: &str, y: f32, size: f32, color: Color) {
 
 /// Each target's score, on a dark badge where golf-core puts its label.
 fn draw_target_scores(view: &View, fonts: &Fonts, hole: &golf::Hole) {
+    // The hole at the end of each trough that the ball drains into.
+    let dr = (golf::BALL_RADIUS as f32 + 1.0) * view.scale;
+    for d in drain_points(hole) {
+        let c = view.at(d);
+        draw_circle(c.x, c.y, dr, Color::new(0.05, 0.05, 0.05, 0.85));
+        draw_circle_lines(c.x, c.y, dr, 0.8 * view.scale, Color::new(1.0, 1.0, 1.0, 0.35));
+    }
     let r = 9.0 * view.scale;
     let size = 14.0 * view.scale;
     for t in hole.targets {
@@ -289,6 +306,161 @@ fn draw_target_scores(view: &View, fonts: &Fonts, hole: &golf::Hole) {
             size,
             WHITE,
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Leaving the final hole's cage
+//
+// The sim scores a ball the moment it settles in a trough or comes to rest
+// on the cage floor. Only after that, and for show alone, the ball runs on:
+// along its trough into the drain at the end, or back down the cage floor to
+// fall behind the hill at the top of the ramp. Nothing here changes a score.
+
+/// Where a trough drains: its end, which is also anywhere else the path
+/// passes through that point (the white arrow's path ends back at its tip).
+fn trough_drains(path: &[golf::Vec2]) -> Vec<usize> {
+    let end = path[path.len() - 1];
+    (0..path.len()).filter(|&i| path[i] == end).collect()
+}
+
+/// Every trough drain on a hole, for drawing.
+fn drain_points(hole: &golf::Hole) -> Vec<P> {
+    let mut out = Vec::new();
+    for t in hole.targets {
+        if let golf::TargetShape::Channel { path, .. } = t.shape {
+            out.push(pt(path[path.len() - 1]));
+        }
+    }
+    out
+}
+
+fn dist(a: P, b: P) -> f32 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+fn path_len(path: &[P]) -> f32 {
+    path.windows(2).map(|w| dist(w[0], w[1])).sum()
+}
+
+/// The ball's run from where it settled in a trough to the trough's drain.
+fn trough_exit(hole: &golf::Hole, ball: P) -> Option<Vec<P>> {
+    let mut best: Option<(f32, Vec<P>)> = None;
+    for t in hole.targets {
+        let golf::TargetShape::Channel { path, .. } = t.shape else { continue };
+        for i in 0..path.len() - 1 {
+            let seg = golf::Segment::new(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y);
+            let q = pt(seg.closest_point(golf::Vec2::new(ball.0 as f64, ball.1 as f64)));
+            let off = dist(q, ball);
+            for d in trough_drains(path) {
+                // Walk the path's corners from this segment toward the drain.
+                let corners: Vec<usize> = if d > i {
+                    (i + 1..=d).collect()
+                } else {
+                    (d..=i).rev().collect()
+                };
+                let mut run = vec![ball, q];
+                run.extend(corners.iter().map(|&k| pt(path[k])));
+                // Rank by how far off the path, then by distance to go.
+                let cost = off * 100.0 + path_len(&run);
+                if best.as_ref().is_none_or(|(c, _)| cost < *c) {
+                    best = Some((cost, run));
+                }
+            }
+        }
+    }
+    best.map(|(_, run)| run)
+}
+
+/// A miss rolls back toward the cage's open side and drops behind the hill
+/// at the top of the ramp, just inside the gate.
+fn miss_exit(gate: &golf::Gate, ball: P) -> Vec<P> {
+    let r = golf::BALL_RADIUS as f32;
+    let x = ball.0.clamp(gate.x0 as f32 + 2.0 * r, gate.x1 as f32 - 2.0 * r);
+    vec![ball, (x, gate.y as f32 - r)]
+}
+
+struct Exit {
+    path: Vec<P>,
+    started: f64,
+    /// Speed at the start, and how fast it picks up, along the path.
+    speed: f32,
+    accel: f32,
+    /// What the crowd does once the ball has dropped.
+    reaction: page::Sound,
+    /// When the ball dropped out of sight.
+    dropped_at: Option<f64>,
+    reacted: bool,
+}
+
+impl Exit {
+    fn new(path: Vec<P>, speed: f32, accel: f32, reaction: page::Sound) -> Self {
+        Self {
+            path,
+            started: get_time(),
+            speed,
+            accel,
+            reaction,
+            dropped_at: None,
+            reacted: false,
+        }
+    }
+
+    /// Already in a cup: just the crowd to come.
+    fn dropped(reaction: page::Sound) -> Self {
+        let now = get_time();
+        Self {
+            path: Vec::new(),
+            started: now,
+            speed: 0.0,
+            accel: 0.0,
+            reaction,
+            dropped_at: Some(now),
+            reacted: false,
+        }
+    }
+
+    fn travelled(&self) -> f32 {
+        let t = (get_time() - self.started) as f32;
+        self.speed * t + 0.5 * self.accel * t * t
+    }
+
+    /// Where the ball is now along its path, and how far it still has to go.
+    fn ball(&self) -> (P, f32) {
+        let mut s = self.travelled();
+        let left = (path_len(&self.path) - s).max(0.0);
+        for w in self.path.windows(2) {
+            let l = dist(w[0], w[1]);
+            if s <= l && l > 0.0 {
+                let f = s / l;
+                return ((w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f), left);
+            }
+            s -= l;
+        }
+        (*self.path.last().unwrap_or(&(0.0, 0.0)), 0.0)
+    }
+
+    /// Drop the ball at the end of its run, then set the crowd off.
+    fn update(&mut self) {
+        let now = get_time();
+        if self.dropped_at.is_none() && self.travelled() >= path_len(&self.path) {
+            self.dropped_at = Some(now);
+            page::sound(page::Sound::Cup, 1.0);
+        }
+        if let Some(t) = self.dropped_at
+            && !self.reacted
+            && now - t >= REACTION_DELAY
+        {
+            self.reacted = true;
+            page::sound(self.reaction, 1.0);
+        }
+    }
+
+    /// Seconds since the crowd reacted, once it has.
+    fn since_reaction(&self) -> Option<f64> {
+        self.dropped_at
+            .filter(|_| self.reacted)
+            .map(|t| get_time() - t - REACTION_DELAY)
     }
 }
 
@@ -312,6 +484,8 @@ struct Game {
     hole_done_at: Option<f64>,
     /// When the current hole started, for its banner.
     hole_started_at: f64,
+    /// The ball's way out of the final hole's cage, once it has scored.
+    exit: Option<Exit>,
     /// The page has been given this round.
     reported: bool,
 }
@@ -333,6 +507,7 @@ impl Game {
             drag_start: None,
             hole_done_at: None,
             hole_started_at: get_time(),
+            exit: None,
             reported: false,
         }
     }
@@ -345,8 +520,11 @@ impl Game {
         self.hole + 1 == self.course.holes.len()
     }
 
+    /// Time since the hole ended, less the crowd's moment on the final
+    /// hole, so the next hole or the score card waits for it.
     fn since_hole_done(&self) -> Option<f64> {
-        self.hole_done_at.map(|t| get_time() - t)
+        let wait = if self.exit.is_some() { REACTION_TIME } else { 0.0 };
+        self.hole_done_at.map(|t| get_time() - t - wait)
     }
 
     fn showing_result(&self) -> bool {
@@ -362,6 +540,25 @@ impl Game {
             return;
         }
 
+        let hole_before = self.hole;
+        let tick_before = self.sim.tick();
+        self.step_phase(view, dt);
+        self.squeak_windmill(hole_before, tick_before);
+    }
+
+    /// The axle squeaks twice a turn, each time the sails pass a half turn.
+    fn squeak_windmill(&self, hole_before: usize, tick_before: u32) {
+        let Some(w) = &self.sim.hole().windmill else { return };
+        if self.hole != hole_before {
+            return;
+        }
+        let half = (w.period / 2).max(1);
+        if tick_before / half != self.sim.tick() / half {
+            page::sound(page::Sound::Squeak, 1.0);
+        }
+    }
+
+    fn step_phase(&mut self, view: &View, dt: f32) {
         match self.sim.phase() {
             Phase::Ready => {
                 self.turn_windmill(dt);
@@ -370,6 +567,12 @@ impl Game {
             Phase::Rolling => self.advance(dt),
             Phase::Holed | Phase::OutOfStrokes => {
                 self.turn_windmill(dt);
+                if let Some(exit) = &mut self.exit {
+                    exit.update();
+                    if exit.since_reaction().is_none() {
+                        return;
+                    }
+                }
                 self.finish_hole_once();
                 if !self.last_hole() {
                     if self.since_hole_done().is_some_and(|t| t >= NEXT_HOLE_DELAY) {
@@ -438,8 +641,11 @@ impl Game {
             if blade > WALL_SOUND_MIN {
                 page::sound(page::Sound::Blade, (blade / WALL_SOUND_MAX).min(1.0) as f32);
             }
-            if event == StepEvent::Holed {
+            if event == StepEvent::Holed && self.sim.in_cup() {
                 page::sound(page::Sound::Cup, 1.0);
+            }
+            if event != StepEvent::Rolling && self.sim.phase() == Phase::Holed {
+                self.exit = self.cage_exit(event);
             }
             if event != StepEvent::Rolling {
                 self.accumulator = 0.0;
@@ -450,6 +656,24 @@ impl Game {
         if n == MAX_STEPS_PER_FRAME {
             // Falling behind: drop the backlog rather than spiral.
             self.accumulator = 0.0;
+        }
+    }
+
+    /// On a hole scored by targets, how the ball leaves the cage: into a
+    /// corner cup to cheers, down a trough's drain to clapping, or back
+    /// behind the hill to a sad trombone.
+    fn cage_exit(&self, event: StepEvent) -> Option<Exit> {
+        let hole = self.sim.hole();
+        let gate = hole.gate.as_ref()?;
+        let ball = pt(self.sim.ball().pos);
+        if self.sim.in_cup() {
+            Some(Exit::dropped(page::Sound::Cheer))
+        } else if event == StepEvent::Stopped {
+            // Came to rest over the ramp on no target.
+            Some(Exit::new(miss_exit(gate, ball), 0.0, MISS_ACCEL, page::Sound::Trombone))
+        } else {
+            trough_exit(hole, ball)
+                .map(|run| Exit::new(run, TROUGH_SPEED, 0.0, page::Sound::Clap))
         }
     }
 
@@ -470,6 +694,7 @@ impl Game {
         self.drag_start = None;
         self.hole_done_at = None;
         self.hole_started_at = get_time();
+        self.exit = None;
         self.accumulator = 0.0;
         self.idle_accumulator = 0.0;
     }
@@ -542,8 +767,16 @@ impl Game {
         if self.sim.in_cup() {
             return;
         }
-        let b = view.world(self.sim.ball().pos);
-        let r = golf::BALL_RADIUS as f32 * view.scale;
+        let (pos, shrink) = match &self.exit {
+            Some(e) if e.dropped_at.is_some() => return,
+            Some(e) => {
+                let (p, left) = e.ball();
+                (p, (left / DROP_SHRINK).min(1.0))
+            }
+            None => (pt(self.sim.ball().pos), 1.0),
+        };
+        let b = view.at(pos);
+        let r = golf::BALL_RADIUS as f32 * view.scale * (0.4 + 0.6 * shrink);
         draw_circle(b.x + 0.3 * r, b.y + 0.45 * r, r, SHADOW);
         draw_circle(b.x, b.y, r, WHITE);
         draw_circle(
@@ -748,6 +981,21 @@ mod tests {
         let (b, fb) = roll(90.0);
         let ratio = (a / b) / (fa / fb);
         assert!((ratio - 1.0).abs() < 0.03, "ratio {ratio}");
+    }
+
+    #[test]
+    fn troughs_run_to_their_drains() {
+        let h = golf::hole(5).unwrap();
+        let end = |b: P| *trough_exit(h, b).unwrap().last().unwrap();
+        // Red: along the top arm, round the bowl, out the bottom arm.
+        assert_eq!(end((500.0, 212.0)), (492.5, 308.5));
+        // White: up the stem to the arrow's tip, or round its head to it.
+        assert_eq!(end((452.0, 330.0)), (548.0, 258.0));
+        assert_eq!(end((510.0, 270.0)), (548.0, 258.0));
+        // A miss drops just inside the gate, between the ramp's sides.
+        let g = h.gate.as_ref().unwrap();
+        let (x, y) = *miss_exit(g, (410.0, 200.0)).last().unwrap();
+        assert!(x > g.x0 as f32 && x < g.x1 as f32 && y < g.y as f32);
     }
 
     #[test]

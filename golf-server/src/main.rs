@@ -5,7 +5,7 @@
 //! - `GOLF_TOKEN_KEY` (required): secret for signing tokens, at least 32
 //!   bytes. Changing it makes every existing challenge link invalid.
 //! - `PUBLIC_URL`: the game's address for share links and preview cards,
-//!   e.g. `https://about.projecthq.app/golf`. Default `http://localhost:PORT`.
+//!   e.g. `https://project-console.com/golf`. Default `http://localhost:PORT`.
 //!   If it has a path, the proxy in front must strip it (see deploy/).
 //! - `HOST`: address to listen on. Default 127.0.0.1 (this machine only, for
 //!   use behind nginx); 0.0.0.0 to accept connections from anywhere.
