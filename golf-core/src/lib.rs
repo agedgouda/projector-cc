@@ -374,7 +374,7 @@ static HOLE_V1_WALLS: [Segment; 8] = [
     Segment::new(382.5, 137.5, 425.0, 95.0),
 ];
 
-static HOLES: [Hole; 8] = [
+static HOLES: [Hole; 9] = [
     Hole {
         version: 1,
         par: 2,
@@ -525,6 +525,28 @@ static HOLES: [Hole; 8] = [
             miss: 5,
         }),
         targets: &HOLE_V8_TARGETS,
+    },
+    // Version 8 with a harder white arrow: narrower, and it catches only
+    // slower balls.
+    Hole {
+        version: 9,
+        par: 3,
+        tee: Vec2::new(512.0, 930.0),
+        cup: Vec2::new(0.0, 0.0),
+        cup_radius: 0.0,
+        capture: CAPTURE_FIRM,
+        outline: &HOLE_V5_OUTLINE,
+        walls: &HOLE_V5_WALLS,
+        max_strokes: 10,
+        windmill: None,
+        slopes: HOLE_V5_RAMP,
+        gate: Some(Gate {
+            y: 424.0,
+            x0: 471.5,
+            x1: 553.0,
+            miss: 5,
+        }),
+        targets: &HOLE_V9_TARGETS,
     },
 ];
 
@@ -774,6 +796,46 @@ static HOLE_V8_TARGETS: [Target; 4] = [
     },
 ];
 
+/// Version 9: version 8's targets with a narrower, slower white arrow. Of
+/// putts aimed up the ramp that make it over, about half end nowhere, four in
+/// ten in the red trough and one in ten in the white arrow.
+static HOLE_V9_TARGETS: [Target; 4] = [
+    Target {
+        shape: TargetShape::Cup {
+            center: Vec2::new(416.5, 176.5),
+            radius: 8.0,
+        },
+        score: 1,
+        label: Vec2::new(437.0, 197.0),
+    },
+    Target {
+        shape: TargetShape::Cup {
+            center: Vec2::new(605.0, 176.5),
+            radius: 8.0,
+        },
+        score: 1,
+        label: Vec2::new(584.0, 197.0),
+    },
+    Target {
+        shape: TargetShape::Channel {
+            path: &HOLE_V8_RED,
+            half_width: 5.6,
+            max_speed: 250.0,
+        },
+        score: 3,
+        label: Vec2::new(499.8, 229.05),
+    },
+    Target {
+        shape: TargetShape::Channel {
+            path: &HOLE_V8_WHITE,
+            half_width: 4.0,
+            max_speed: 220.0,
+        },
+        score: 2,
+        label: Vec2::new(469.7, 298.0),
+    },
+];
+
 /// The hole with this version, whatever course it is on.
 pub fn hole(version: u8) -> Option<&'static Hole> {
     HOLES.iter().find(|h| h.version == version)
@@ -792,7 +854,7 @@ impl Course {
     }
 }
 
-static COURSES: [Course; 5] = [
+static COURSES: [Course; 6] = [
     // The original: the dogleg on its own. Old links still play it.
     Course {
         version: 1,
@@ -819,10 +881,15 @@ static COURSES: [Course; 5] = [
         version: 5,
         holes: &[&HOLES[5], &HOLES[6], &HOLES[7]],
     },
+    // The same, with a harder white arrow on the last hole.
+    Course {
+        version: 6,
+        holes: &[&HOLES[5], &HOLES[6], &HOLES[8]],
+    },
 ];
 
 /// The course new games are played on.
-pub const LATEST_COURSE: u8 = 5;
+pub const LATEST_COURSE: u8 = 6;
 
 pub fn course(version: u8) -> Option<&'static Course> {
     COURSES.iter().find(|c| c.version == version)
@@ -1794,6 +1861,17 @@ mod tests {
         assert_eq!(ends(194), 5); // just over the ramp: nowhere
         assert_eq!(ends(209), 2); // the white arrow
         assert_eq!(ends(230), 3); // the red trough, from the back wall
+    }
+
+    /// Course 6's white arrow takes a narrower band of power: a little
+    /// firmer than just over the ramp, and a little firmer again is red.
+    #[test]
+    fn harder_white_arrow_still_takes_aim() {
+        assert!(core::ptr::eq(course(6).unwrap().holes[2], hole(9).unwrap()));
+        let ends = |power| simulate(9, &[Shot::new(3048, power)]).unwrap().strokes;
+        assert_eq!(ends(194), 5);
+        assert_eq!(ends(208), 2);
+        assert_eq!(ends(214), 3);
     }
 
     #[test]

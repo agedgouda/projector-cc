@@ -105,7 +105,7 @@ impl Scenery {
             1 | 4 | 6 => self.draw_photo(view),
             3 | 7 => draw_whole(view, &self.mill_photo, (0.0, 0.0)),
             // The page gives the photo for the course: v5's or v8's logo.
-            5 | 8 => draw_whole(view, &self.final_photo, (0.0, 0.0)),
+            5 | 8 | 9 => draw_whole(view, &self.final_photo, (0.0, 0.0)),
             _ => self.draw_from_pieces(view, hole),
         }
     }
