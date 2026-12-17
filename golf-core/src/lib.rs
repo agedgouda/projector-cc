@@ -42,11 +42,40 @@ const CAPTURE_V1: Capture = Capture {
     center: CAPTURE_SPEED_CENTER,
     edge: CAPTURE_SPEED_EDGE,
 };
-/// A more forgiving cup, from v3 on: balls this much faster still drop.
+/// A more forgiving cup, for v3 to v5: balls this much faster still drop.
 const CAPTURE_EASY: Capture = Capture {
     center: 800.0,
     edge: 450.0,
 };
+/// From v6 on: about halfway back from the easy cup to the first one, so a
+/// ball has to be slowing down to drop.
+const CAPTURE_FIRM: Capture = Capture {
+    center: 600.0,
+    edge: 320.0,
+};
+
+/// The windmill photo's sails: a cross of four, each sail to one side of its
+/// stock. Blade 0 points straight down at tick 0. The sails drawn reach 149
+/// from the hub; the blade touches the ground only within 112, while it is
+/// near the tunnel, so its contact never moves too fast for
+/// `blades_cannot_make_the_ball_tunnel`. A turn takes 6 s.
+const PHOTO_WINDMILL: Windmill = Windmill {
+    hub_x: 486.0,
+    ground_y: 606.5,
+    hub_height: 104.0,
+    blade_length: 112.0,
+    blade_half_width: 14.5,
+    blade_offset: -2.5,
+    blades: 4,
+    period: 1440,
+};
+/// Downhill through the windmill photo's tunnel and on out from under the
+/// roof, so the ball never stops out of sight.
+const PHOTO_MILL_SLOPES: &[Slope] = &[Slope {
+    min: Vec2::new(470.0, 400.0),
+    max: Vec2::new(500.0, 606.5),
+    accel: Vec2::new(0.0, -900.0),
+}];
 /// Safety cap so a single shot always ends.
 pub const MAX_STEPS_PER_SHOT: u32 = 240 * 10;
 /// Shot angles are in units of a full turn divided by this.
@@ -345,7 +374,7 @@ static HOLE_V1_WALLS: [Segment; 8] = [
     Segment::new(382.5, 137.5, 425.0, 95.0),
 ];
 
-static HOLES: [Hole; 5] = [
+static HOLES: [Hole; 8] = [
     Hole {
         version: 1,
         par: 2,
@@ -403,28 +432,8 @@ static HOLES: [Hole; 5] = [
         max_strokes: 10,
         gate: None,
         targets: &[],
-        // The photo's sails: a cross of four, each sail to one side of its
-        // stock. Blade 0 points straight down at tick 0. The sails drawn
-        // reach 149 from the hub; the blade touches the ground only within
-        // 112, while it is near the tunnel, so its contact never moves too
-        // fast for `blades_cannot_make_the_ball_tunnel`. A turn takes 6 s.
-        windmill: Some(Windmill {
-            hub_x: 486.0,
-            ground_y: 606.5,
-            hub_height: 104.0,
-            blade_length: 112.0,
-            blade_half_width: 14.5,
-            blade_offset: -2.5,
-            blades: 4,
-            period: 1440,
-        }),
-        // Downhill through the tunnel and on out from under the roof, so the
-        // ball never stops out of sight.
-        slopes: &[Slope {
-            min: Vec2::new(470.0, 400.0),
-            max: Vec2::new(500.0, 606.5),
-            accel: Vec2::new(0.0, -900.0),
-        }],
+        windmill: Some(PHOTO_WINDMILL),
+        slopes: PHOTO_MILL_SLOPES,
     },
     // The dogleg again, with the more forgiving cup.
     Hole {
@@ -454,12 +463,7 @@ static HOLES: [Hole; 5] = [
         walls: &HOLE_V5_WALLS,
         max_strokes: 10,
         windmill: None,
-        // The ramp up into the cage: too weak a putt rolls back down.
-        slopes: &[Slope {
-            min: Vec2::new(471.5, 424.0),
-            max: Vec2::new(553.0, 592.5),
-            accel: Vec2::new(0.0, 800.0),
-        }],
+        slopes: HOLE_V5_RAMP,
         gate: Some(Gate {
             y: 424.0,
             x0: 471.5,
@@ -467,6 +471,60 @@ static HOLES: [Hole; 5] = [
             miss: 5,
         }),
         targets: &HOLE_V5_TARGETS,
+    },
+    // The dogleg and the windmill photo again, with the firmer cup.
+    Hole {
+        version: 6,
+        par: 2,
+        tee: Vec2::new(473.5, 821.5),
+        cup: Vec2::new(688.0, 245.0),
+        cup_radius: 10.0,
+        capture: CAPTURE_FIRM,
+        outline: &HOLE_V1_OUTLINE,
+        walls: &HOLE_V1_WALLS,
+        max_strokes: 10,
+        gate: None,
+        targets: &[],
+        windmill: None,
+        slopes: &[],
+    },
+    Hole {
+        version: 7,
+        par: 2,
+        tee: Vec2::new(451.0, 935.0),
+        cup: Vec2::new(521.5, 220.5),
+        cup_radius: 14.0,
+        capture: CAPTURE_FIRM,
+        outline: &HOLE_V3_OUTLINE,
+        walls: &HOLE_V3_WALLS,
+        max_strokes: 10,
+        gate: None,
+        targets: &[],
+        windmill: Some(PHOTO_WINDMILL),
+        slopes: PHOTO_MILL_SLOPES,
+    },
+    // The final hole again, its logo shrunk (final2.webp), so finishing
+    // nowhere is likelier than the red trough, and the troughs catch only
+    // slower balls, so a firmer putt rolls over the red into the arrow.
+    Hole {
+        version: 8,
+        par: 3,
+        tee: Vec2::new(512.0, 930.0),
+        cup: Vec2::new(0.0, 0.0),
+        cup_radius: 0.0,
+        capture: CAPTURE_FIRM,
+        outline: &HOLE_V5_OUTLINE,
+        walls: &HOLE_V5_WALLS,
+        max_strokes: 10,
+        windmill: None,
+        slopes: HOLE_V5_RAMP,
+        gate: Some(Gate {
+            y: 424.0,
+            x0: 471.5,
+            x1: 553.0,
+            miss: 5,
+        }),
+        targets: &HOLE_V8_TARGETS,
     },
 ];
 
@@ -603,6 +661,13 @@ static HOLE_V5_WHITE: [Vec2; 6] = [
     Vec2::new(548.0, 258.0),
 ];
 
+/// The ramp up into the cage: too weak a putt rolls back down.
+const HOLE_V5_RAMP: &[Slope] = &[Slope {
+    min: Vec2::new(471.5, 424.0),
+    max: Vec2::new(553.0, 592.5),
+    accel: Vec2::new(0.0, 800.0),
+}];
+
 /// Scores by how hard each is to finish in: of putts that make it over the
 /// ramp, about two thirds end in the red trough, one in eight in the white
 /// arrow, under one in a hundred in a corner cup, and the rest nowhere (5).
@@ -643,6 +708,72 @@ static HOLE_V5_TARGETS: [Target; 4] = [
     },
 ];
 
+/// Version 8's logo: version 5's, shrunk to 0.7 of its size about
+/// (511, 270), as scripts/make-final.py --small-logo shrinks it in the photo.
+static HOLE_V8_RED: [Vec2; 9] = [
+    Vec2::new(461.3, 228.7),
+    Vec2::new(534.8, 229.75),
+    Vec2::new(548.8, 235.0),
+    Vec2::new(556.5, 245.5),
+    Vec2::new(560.0, 261.25),
+    Vec2::new(557.55, 277.0),
+    Vec2::new(549.5, 288.2),
+    Vec2::new(536.55, 295.55),
+    Vec2::new(498.05, 296.95),
+];
+
+/// The arrow's stem stops at the cage's front bar in the photo.
+static HOLE_V8_WHITE: [Vec2; 6] = [
+    Vec2::new(469.7, 327.75),
+    Vec2::new(469.7, 261.6),
+    Vec2::new(536.9, 261.6),
+    Vec2::new(510.3, 246.2),
+    Vec2::new(510.3, 277.0),
+    Vec2::new(536.9, 261.6),
+];
+
+/// Of putts aimed up the ramp that make it over, about half end nowhere
+/// (5), three in ten in the red trough, one in five in the white arrow and
+/// under one in a hundred in a corner cup. The troughs, narrower now, catch
+/// only slower balls, the red the slowest, so a firmer putt rolls over the
+/// red into the arrow.
+static HOLE_V8_TARGETS: [Target; 4] = [
+    Target {
+        shape: TargetShape::Cup {
+            center: Vec2::new(416.5, 176.5),
+            radius: 8.0,
+        },
+        score: 1,
+        label: Vec2::new(437.0, 197.0),
+    },
+    Target {
+        shape: TargetShape::Cup {
+            center: Vec2::new(605.0, 176.5),
+            radius: 8.0,
+        },
+        score: 1,
+        label: Vec2::new(584.0, 197.0),
+    },
+    Target {
+        shape: TargetShape::Channel {
+            path: &HOLE_V8_RED,
+            half_width: 5.6,
+            max_speed: 250.0,
+        },
+        score: 3,
+        label: Vec2::new(499.8, 229.05),
+    },
+    Target {
+        shape: TargetShape::Channel {
+            path: &HOLE_V8_WHITE,
+            half_width: 5.6,
+            max_speed: 275.0,
+        },
+        score: 2,
+        label: Vec2::new(469.7, 298.0),
+    },
+];
+
 /// The hole with this version, whatever course it is on.
 pub fn hole(version: u8) -> Option<&'static Hole> {
     HOLES.iter().find(|h| h.version == version)
@@ -661,7 +792,7 @@ impl Course {
     }
 }
 
-static COURSES: [Course; 4] = [
+static COURSES: [Course; 5] = [
     // The original: the dogleg on its own. Old links still play it.
     Course {
         version: 1,
@@ -682,10 +813,16 @@ static COURSES: [Course; 4] = [
         version: 4,
         holes: &[&HOLES[3], &HOLES[2], &HOLES[4]],
     },
+    // The same three holes, with the firmer cup on the first two and the
+    // smaller logo on the last.
+    Course {
+        version: 5,
+        holes: &[&HOLES[5], &HOLES[6], &HOLES[7]],
+    },
 ];
 
 /// The course new games are played on.
-pub const LATEST_COURSE: u8 = 4;
+pub const LATEST_COURSE: u8 = 5;
 
 pub fn course(version: u8) -> Option<&'static Course> {
     COURSES.iter().find(|c| c.version == version)
@@ -1615,6 +1752,48 @@ mod tests {
         assert_eq!(simulate_course(2, &one_hole), Err(SimError::WrongHoleCount));
         assert_eq!(simulate_course(9, &one_hole), Err(SimError::UnknownCourse));
         assert_eq!(course(LATEST_COURSE).unwrap().holes.len(), 3);
+    }
+
+    /// Course 5 is course 4 with the firmer cup: same holes otherwise, and a
+    /// ball rolling across the cup's middle at 700 drops only into the easy
+    /// cup.
+    #[test]
+    fn firm_cup_turns_away_fast_balls() {
+        let (old, new) = (course(4).unwrap(), course(5).unwrap());
+        for (o, n) in old.holes.iter().zip(new.holes) {
+            assert_eq!(
+                (o.tee, o.cup, o.cup_radius, o.par),
+                (n.tee, n.cup, n.cup_radius, n.par)
+            );
+            assert!(core::ptr::eq(o.walls, n.walls) && core::ptr::eq(o.outline, n.outline));
+            assert_eq!(o.windmill.is_some(), n.windmill.is_some());
+        }
+        let drops = |h: &'static Hole, speed: f64| {
+            let mut sim = Sim::new(h);
+            sim.ball = Ball {
+                pos: h.cup - Vec2::new(h.cup_radius + BALL_RADIUS, 0.0),
+                vel: Vec2::new(speed, 0.0),
+            };
+            sim.phase = Phase::Rolling;
+            // Only on this pass: a lip-out could still roll back in later.
+            (0..20).any(|_| sim.step() == StepEvent::Holed)
+        };
+        for (easy, firm) in [(4, 6), (3, 7)] {
+            let (easy, firm) = (hole(easy).unwrap(), hole(firm).unwrap());
+            assert!(drops(easy, 700.0) && !drops(firm, 700.0));
+            assert!(drops(firm, 500.0));
+        }
+    }
+
+    /// On the final hole with the smaller logo, one aim can be played into
+    /// the white arrow, the red trough or nowhere, by power alone.
+    #[test]
+    fn small_logo_targets_can_each_be_aimed_for() {
+        assert!(core::ptr::eq(course(5).unwrap().holes[2], hole(8).unwrap()));
+        let ends = |power| simulate(8, &[Shot::new(3048, power)]).unwrap().strokes;
+        assert_eq!(ends(194), 5); // just over the ramp: nowhere
+        assert_eq!(ends(209), 2); // the white arrow
+        assert_eq!(ends(230), 3); // the red trough, from the back wall
     }
 
     #[test]

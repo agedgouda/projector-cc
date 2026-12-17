@@ -101,10 +101,11 @@ impl Scenery {
     /// Everything under the ball.
     pub fn draw_ground(&self, view: &View, hole: &Hole) {
         match hole.version {
-            // v4 is v1 with a more forgiving cup.
-            1 | 4 => self.draw_photo(view),
-            3 => draw_whole(view, &self.mill_photo, (0.0, 0.0)),
-            5 => draw_whole(view, &self.final_photo, (0.0, 0.0)),
+            // v4 and v6 are v1 with other cups; v7 is v3 with another.
+            1 | 4 | 6 => self.draw_photo(view),
+            3 | 7 => draw_whole(view, &self.mill_photo, (0.0, 0.0)),
+            // The page gives the photo for the course: v5's or v8's logo.
+            5 | 8 => draw_whole(view, &self.final_photo, (0.0, 0.0)),
             _ => self.draw_from_pieces(view, hole),
         }
     }
@@ -113,7 +114,7 @@ impl Scenery {
     /// through the tunnel.
     pub fn draw_over(&self, view: &View, hole: &Hole, tick: u32) {
         let Some(w) = &hole.windmill else { return };
-        if hole.version == 3 {
+        if matches!(hole.version, 3 | 7) {
             let (x, y, sw, sh) = MILL_OVER_TUNNEL;
             let at = (x / PX_PER_UNIT, y / PX_PER_UNIT);
             let size = (sw / PX_PER_UNIT, sh / PX_PER_UNIT);
@@ -420,7 +421,8 @@ fn draw_windmill(view: &View, w: &Windmill, tick: u32) {
 }
 
 /// Picture `i`: 0 is hole 1's photo, 1 the windmill photo, 2 its sails, 3
-/// the final hole's photo.
+/// the final hole's photo, for the course being played (v5's on course 4,
+/// v8's smaller logo on later ones).
 #[cfg(target_arch = "wasm32")]
 fn load_photo(i: u32) -> Texture2D {
     // Provided by the page's "hole_photo" plugin (web/index.html).
@@ -453,7 +455,8 @@ fn load_photo(i: u32) -> Texture2D {
         0 => include_bytes!("../assets/hole.png"),
         1 => include_bytes!("../assets/hole2.png"),
         2 => include_bytes!("../assets/sail.png"),
-        _ => include_bytes!("../assets/final.png"),
+        // Native builds play only the latest course: v8's photo.
+        _ => include_bytes!("../assets/final2.png"),
     };
     Texture2D::from_file_with_format(png, Some(ImageFormat::Png))
 }

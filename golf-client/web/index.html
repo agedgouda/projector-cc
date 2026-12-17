@@ -1147,7 +1147,7 @@
   // The course pictures are decoded by the browser, then copied into the game
   // when it asks (see golf-client/src/course.rs), so the WASM needs no image
   // decoder. In order: hole 1's photo, the windmill photo, its sails, the
-  // final hole's photo.
+  // final hole's photo: course 4's has the big logo, later ones a smaller one.
   const decode = async (url) => {
     const img = await createImageBitmap(await (await fetch(url)).blob(), {
       premultiplyAlpha: "none",
@@ -1160,7 +1160,8 @@
     return { width: img.width, height: img.height, pixels: ctx.getImageData(0, 0, img.width, img.height).data };
   };
   (async () => {
-    const photos = await Promise.all(["hole.webp", "hole2.webp", "sail.webp", "final.webp"].map(decode));
+    const finalPhoto = challenge && challenge.course === 4 ? "final.webp" : "final2.webp";
+    const photos = await Promise.all(["hole.webp", "hole2.webp", "sail.webp", finalPhoto].map(decode));
     miniquad_add_plugin({
       name: "hole_photo",
       version: 3,

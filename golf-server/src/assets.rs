@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io, path::Path};
 
 /// Served name and content type. Text files have .br/.gz copies next to them.
-const FILES: [(&str, &str); 17] = [
+const FILES: [(&str, &str); 18] = [
     ("index.html", "text/html; charset=utf-8"),
     ("mq_js_bundle.js", "text/javascript; charset=utf-8"),
     ("golf-client.wasm", "application/wasm"),
@@ -19,6 +19,7 @@ const FILES: [(&str, &str); 17] = [
     ("hole2.webp", "image/webp"),
     ("sail.webp", "image/webp"),
     ("final.webp", "image/webp"),
+    ("final2.webp", "image/webp"),
     ("og.png", "image/png"),
     ("logo.png", "image/png"),
     ("putt.mp3", "audio/mpeg"),
