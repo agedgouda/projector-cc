@@ -1,0 +1,46 @@
+# On every pull request: run the same tests and builds as deploy.yml, without
+# deploying. Needs no secrets, so it also works on Dependabot's PRs.
+name: Test
+
+on:
+  pull_request:
+
+# A new push to a PR replaces its running check.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04 # same as deploy.yml
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Tools
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          sudo apt-get update -q
+          sudo apt-get install -y -q brotli
+
+      # The physics and the server; the client's own tests need a desktop.
+      - name: Test
+        run: cargo test --locked -p golf-core -p golf-server
+
+      - name: Build
+        run: |
+          cargo build --release --locked -p golf-server
+          ./scripts/build-web.sh
