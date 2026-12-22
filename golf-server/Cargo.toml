@@ -7,7 +7,7 @@ edition = "2024"
 axum = "0.8.9"
 base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false }
-getrandom = "0.3.4"
+getrandom = "0.4.4"
 golf-core = { version = "0.1.0", path = "../golf-core" }
 hmac = "0.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
